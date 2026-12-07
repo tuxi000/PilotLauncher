@@ -21,13 +21,38 @@ import {
   type MemoryStatus,
   type Settings,
 } from '../api'
-import { store, saveSettings, toast, toastError } from '../store'
+import { store, saveSettings, toast, toastError, checkForUpdateNow, previewSplash } from '../store'
+import { renderBody } from '../markdown'
 
 const s = computed(() => store.settings)
 const sys = computed(() => store.sys)
 
+const checkingUpdate = ref(false)
+async function manualCheckUpdate() {
+  checkingUpdate.value = true
+  try {
+    await checkForUpdateNow()
+  } finally {
+    checkingUpdate.value = false
+  }
+}
+const updateBodyHtml = computed(() => {
+  const info = store.updateInfo
+  if (!info?.hasUpdate || !info.body?.trim()) return ''
+  return renderBody(info.body, 'markdown')
+})
+
 function set<K extends keyof Settings>(key: K, value: Settings[K]) {
   saveSettings({ [key]: value } as Partial<Settings>)
+}
+
+/** “运行中”状态延迟展示（秒）：做基础校验，非负数、不超过 600 秒，非数字时回退为 8 */
+function setRunRevealDelay(v: number) {
+  let n = Number(v)
+  if (!Number.isFinite(n)) n = 8
+  n = Math.min(600, Math.max(0, Math.round(n)))
+  runRevealDelay.value = n
+  set('runningStateDelaySecs', n)
 }
 
 /** 内置背景的三套配色（色卡里直接渲染缩小的静态背景，所见即所得，自动跟随深浅色） */
@@ -66,6 +91,8 @@ const javaPath = ref('')
 const bgPath = ref('')
 const winW = ref(0)
 const winH = ref(0)
+// “运行中”状态展示延迟（秒）：收到后端 running 事件后，界面继续展示“启动中”这段时间再切到“运行中”
+const runRevealDelay = ref(8)
 watch(
   s,
   (v) => {
@@ -77,6 +104,7 @@ watch(
     bgPath.value = v.backgroundImage ?? ''
     winW.value = v.windowWidth
     winH.value = v.windowHeight
+    runRevealDelay.value = v.runningStateDelaySecs ?? 8
   },
   { immediate: true },
 )
@@ -380,6 +408,22 @@ const componentsDetails = computed(
             @update:model-value="set('launcherVisibility', $event)"
           />
         </div>
+        <div class="field">
+          <label>运行中状态延迟显示（秒）</label>
+          <div class="faint">
+            游戏进程启动后，界面会继续显示“启动中”这段时间，更贴近游戏窗口实际弹出的时间，避免“显示运行中但窗口还没出现”的奇怪感觉。
+            填 0 表示不延迟，进程启动后立刻显示“运行中”；电脑配置较低、加载较慢可以调大一些。
+          </div>
+          <input
+            v-model.number="runRevealDelay"
+            class="input"
+            type="number"
+            min="0"
+            max="600"
+            step="1"
+            @change="setRunRevealDelay(runRevealDelay)"
+          />
+        </div>
       </div>
 
       <!-- 外观 -->
@@ -462,6 +506,13 @@ const componentsDetails = computed(
             <div class="faint">页面切换、列表入场、启动按钮、弹窗弹出等动效。关闭后只保留加载指示；系统开启“减少动画”时也会自动关闭</div>
           </div>
           <GlassSwitch :model-value="s.uiAnimation ?? true" @update:model-value="set('uiAnimation', $event)" />
+        </div>
+        <div class="item">
+          <div class="label">
+            <div>开场动画</div>
+            <div class="faint">每次启动都会完整播放一遍，不受上面的“界面动画”开关和系统“减少动画”设置影响。点这个按钮可以在当前窗口里立刻预览一遍，不用重启</div>
+          </div>
+          <button class="btn sm" @click="previewSplash">预览开场动画</button>
         </div>
         <div class="field">
           <label>自定义背景图（本地图片路径，优先于内置背景；留空使用内置背景）</label>
@@ -552,6 +603,37 @@ const componentsDetails = computed(
         </Transition>
       </div>
 
+      <!-- 更新 -->
+      <div class="glass card group">
+        <h3 class="section-title"><Icon name="refresh" /> 更新</h3>
+        <div v-if="store.updateInfo?.hasUpdate" class="update-card">
+          <div class="row">
+            <Icon name="sparkle" :size="18" />
+            <b>发现新版本 v{{ store.updateInfo?.latestVersion }}</b>
+            <span class="faint">(当前 v{{ sys?.version }})</span>
+            <span class="spacer" />
+            <button class="btn sm primary" @click="api.openUrl(store.updateInfo?.htmlUrl ?? '')">
+              <Icon name="external" :size="14" /> 查看发行页
+            </button>
+          </div>
+          <div v-if="updateBodyHtml" class="update-body" v-html="updateBodyHtml" />
+        </div>
+        <div class="item">
+          <div class="label">
+            <div>自动检查更新</div>
+            <div class="faint">启动几秒后在后台检查一次 GitHub 上的最新发行版；只是提示，不会自动下载安装</div>
+          </div>
+          <GlassSwitch :model-value="s.checkUpdates" @update:model-value="set('checkUpdates', $event)" />
+        </div>
+        <div class="row">
+          <button class="btn sm" :disabled="checkingUpdate" @click="manualCheckUpdate">
+            <span v-if="checkingUpdate" class="spinner" />
+            <Icon v-else name="refresh" :size="15" />
+            检查更新
+          </button>
+        </div>
+      </div>
+
       <!-- 关于 -->
       <div class="glass card group">
         <h3 class="section-title"><Icon name="info" /> 关于</h3>
@@ -571,6 +653,18 @@ const componentsDetails = computed(
             <span class="faint">CurseForge Key</span>
             <span :class="sys?.curseforgeConfigured ? 'badge success' : 'badge'">
               {{ sys?.curseforgeConfigured ? `已从 ${sys?.localConfigPath} 读取` : '未配置：只能使用 Modrinth（见 config.local.example.json）' }}
+            </span>
+          </div>
+          <div class="row">
+            <span class="faint">微软登录 Client ID</span>
+            <span :class="sys?.msaConfigured ? 'badge success' : 'badge'">
+              {{ sys?.msaConfigured ? '已配置' : '未配置：账户面板里的“微软账户”暂不可用' }}
+            </span>
+          </div>
+          <div class="row">
+            <span class="faint">账户令牌存储</span>
+            <span :class="sys?.secureStorageAvailable ? 'badge success' : 'badge warning'">
+              {{ sys?.secureStorageAvailable ? '已加密存储在 Windows 凭据管理器' : '当前账户令牌未加密存储（明文存在 accounts.json）' }}
             </span>
           </div>
           <p class="faint credit">
@@ -724,6 +818,32 @@ const componentsDetails = computed(
 .sel {
   user-select: text;
   flex: 1;
+}
+.update-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 30%, transparent);
+}
+.update-body {
+  max-height: 220px;
+  overflow: auto;
+  padding-top: 6px;
+  border-top: 1px solid var(--divider);
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+.update-body :deep(h1),
+.update-body :deep(h2),
+.update-body :deep(h3) {
+  font-size: 14px;
+  margin: 6px 0 4px;
+}
+.update-body :deep(ul) {
+  padding-left: 18px;
 }
 .credit {
   line-height: 1.7;

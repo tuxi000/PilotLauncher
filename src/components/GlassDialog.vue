@@ -4,11 +4,15 @@ import { onMounted, onUnmounted, ref, watch } from 'vue'
 import Icon from './Icon.vue'
 import { recentPointer } from '../motion'
 
-const props = withDefaults(defineProps<{ open: boolean; title?: string; width?: number; closable?: boolean }>(), {
-  title: '',
-  width: 480,
-  closable: true,
-})
+const props = withDefaults(
+  defineProps<{ open: boolean; title?: string; width?: number; closable?: boolean; zIndex?: number }>(),
+  {
+    title: '',
+    width: 480,
+    closable: true,
+    zIndex: 200,
+  },
+)
 const emit = defineEmits<{ (e: 'close'): void }>()
 
 /** 缩放原点：对话框居中显示，原点相对对话框中心偏移到点击位置 */
@@ -39,7 +43,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKey))
 <template>
   <Teleport to="body">
     <Transition name="dialog">
-      <div v-if="open" class="scrim" @mousedown.self="closable && emit('close')">
+      <div v-if="open" class="scrim" :style="{ zIndex }" @mousedown.self="closable && emit('close')">
         <div
           class="dialog glass glass-strong"
           :style="{ width: `${width}px`, transformOrigin: origin }"

@@ -1,4 +1,4 @@
-// 后端命令与事件的类型定义及封装（Tauri 2：@tauri-apps/api/core 的 invoke）
+
 import { invoke } from '@tauri-apps/api/core'
 
 export type DownloadSource = 'official' | 'bmclapi' | 'official_first'
@@ -35,6 +35,10 @@ export interface Settings {
   /** 界面动画（默认 true）：关闭后去掉页面切换、列表入场、启动按钮等非必要动效，只保留加载指示 */
   uiAnimation: boolean
   launcherVisibility: 'keep' | 'minimize'
+  /** 是否在启动后台自动检查一次更新(默认开启);手动点"检查更新"不受此开关影响 */
+  checkUpdates: boolean
+  /** 收到后端"运行中"事件后,界面继续展示"启动中"文案的秒数,到点才切换为"运行中"(更贴近游戏窗口实际弹出的时间)；0 表示不延迟，默认 8 */
+  runningStateDelaySecs: number
 }
 
 export interface SystemInfo {
@@ -46,6 +50,10 @@ export interface SystemInfo {
   autoMemoryMb: number
   curseforgeConfigured: boolean
   localConfigPath: string | null
+  /** 微软登录（设备码流程）是否已配置 Client ID；没配置时账户面板的"添加微软账户"要禁用 */
+  msaConfigured: boolean
+  /** Windows 凭据管理器是否可用；为 false 时账户令牌仍以明文存在 accounts.json 里 */
+  secureStorageAvailable: boolean
   /** 旧默认游戏目录（%APPDATA% 下）仍有版本时给出，用于提示 */
   legacyGameDir: string | null
 }
@@ -135,12 +143,14 @@ export interface TaskSnapshot {
 
 export interface AccountView {
   id: string
-  kind: 'offline' | 'yggdrasil'
+  kind: 'offline' | 'yggdrasil' | 'microsoft'
   name: string
   uuid: string
   serverUrl: string | null
   serverName: string | null
   username: string | null
+  /** 微软账户登录状态已失效（续期失败），需要重新登录 */
+  needsRelogin: boolean
 }
 
 export interface AccountList {
@@ -164,8 +174,25 @@ export interface SkinView {
   skin: string | null
   cape: string | null
   slim: boolean
-  source: 'yggdrasil' | 'default'
+  source: 'yggdrasil' | 'microsoft' | 'default'
   error: string | null
+}
+
+// ───── 微软正版登录（设备码流程） ─────
+
+/** 设备码登录的阶段：准备中 → 等待在浏览器完成 → 逐步换证 → 成功/失败 */
+export type MsaLoginStage = 'device_code' | 'waiting' | 'xbox' | 'minecraft' | 'profile' | 'success' | 'error'
+
+/** 后端 "msa-login" 事件的 payload，按 taskId 过滤 */
+export interface MsaLoginEvent {
+  taskId: string
+  stage: MsaLoginStage
+  userCode: string | null
+  verificationUri: string | null
+  expiresIn: number | null
+  interval: number | null
+  message: string | null
+  account: AccountView | null
 }
 
 // ───── 清理 ─────
@@ -456,7 +483,44 @@ export interface LocalResource {
 /** 实例中可管理的资源类型 */
 export type LocalKind = 'mod' | 'resourcepack' | 'shaderpack' | 'world'
 
-/** 实例可用的 mod 加载器名（Quilt 兼容 Fabric mod） */
+// ───── 更新检查 ─────
+
+export interface UpdateInfo {
+  currentVersion: string
+  latestVersion: string
+  hasUpdate: boolean
+  htmlUrl: string
+  /** release 的发布说明(Markdown),复用资源详情页的 markdown 渲染 */
+  body: string
+}
+
+// ───── 更多 · 自定义下载 ─────
+
+export type CustomTargetKind = 'mods' | 'resourcepacks' | 'shaderpacks' | 'save' | 'config'
+
+export interface CustomDownloadTarget {
+  kind: CustomTargetKind
+  /** kind = 'save' 时必填:存档文件夹名 */
+  save?: string | null
+}
+
+/** 自定义下载目标文件夹类型的中文标签与"期望扩展名"提示(仅用于前端展示,真正的校验在后端) */
+export const CUSTOM_TARGET_LABEL: Record<CustomTargetKind, string> = {
+  mods: '模组(mods)',
+  resourcepacks: '资源包(resourcepacks)',
+  shaderpacks: '光影包(shaderpacks)',
+  save: '存档文件夹',
+  config: '配置(config)',
+}
+export const CUSTOM_TARGET_EXT: Record<CustomTargetKind, string | null> = {
+  mods: '.jar',
+  resourcepacks: '.zip',
+  shaderpacks: '.zip',
+  save: null,
+  config: null,
+}
+
+/** 实例可用的 mod 加载器名(Quilt 兼容 Fabric mod) */
 export function instanceModLoaders(inst: InstanceView | null | undefined): string[] {
   switch (inst?.loader?.kind) {
     case 'fabric':
@@ -521,7 +585,7 @@ export interface TerracottaView {
   /** 固定使用的陶瓦版本 */
   version: string
   packageSize: number
-  /** 按下载源设置排列的下载渠道 */
+  /** 按下载源设置排列的下载通道 */
   sources: string[]
   installDir: string
   process: 'stopped' | 'starting' | 'running' | 'crashed'
@@ -544,6 +608,9 @@ export const EVENTS = {
   gameLog: 'game-log',
   missing: 'modpack-missing',
   terracotta: 'terracotta-state',
+  msaLogin: 'msa-login',
+  updateAvailable: 'update-available',
+  customDownloadWarning: 'custom-download-warning',
 } as const
 
 /** 把 invoke 抛出的错误统一转为字符串 */
@@ -588,6 +655,8 @@ export const api = {
   removeAccount: (id: string) => invoke<AccountList>('remove_account', { id }),
   selectAccount: (id: string) => invoke<Settings>('select_account', { id }),
   accountSkin: (id: string, force = false) => invoke<SkinView>('get_account_skin', { id, force }),
+  /** 开始微软正版登录（设备码流程），立即返回一个任务 id；进度见 EVENTS.msaLogin，取消用 cancelTask */
+  startMsaLogin: () => invoke<string>('start_msa_login'),
 
   // 清理
   scanCleanup: () => invoke<CleanupScan>('scan_cleanup'),
@@ -652,6 +721,16 @@ export const api = {
   openPath: (path: string) => invoke<void>('open_path', { path }),
   openUrl: (url: string) => invoke<void>('open_url', { url }),
   readImage: (path: string) => invoke<string>('read_image_data_url', { path }),
+
+  // 更新检查
+  checkForUpdate: () => invoke<UpdateInfo>('check_for_update'),
+
+  // 社区资源 · 中文名联网兜底查询(modAliases.ts 静态表查不到时用,查 MC 百科搜索页)
+  lookupModChineseName: (keyword: string) => invoke<string[]>('lookup_mod_chinese_name', { keyword }),
+
+  // 更多 · 自定义下载
+  downloadCustomFile: (instance: string, url: string, target: CustomDownloadTarget, filename?: string | null) =>
+    invoke<string>('download_custom_file', { instance, url, target, filename: filename ?? null }),
 }
 
 // ───── 格式化工具 ─────

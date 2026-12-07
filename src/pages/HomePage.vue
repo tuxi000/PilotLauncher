@@ -19,6 +19,7 @@ import {
   selectAccount,
   selectInstance,
   taskList,
+  toast,
 } from '../store'
 import { roomSummary } from '../terracotta'
 import { motionOn } from '../motion'
@@ -144,6 +145,11 @@ function primary() {
     openAccountPanel()
     return
   }
+  if (currentAccount.value.kind === 'microsoft' && currentAccount.value.needsRelogin) {
+    toast('微软账户登录已过期，请重新登录', 'error')
+    openAccountPanel()
+    return
+  }
   if (running.value || preparing.value) {
     openLog(inst.value.name)
     return
@@ -189,7 +195,9 @@ function manageAccounts(e: MouseEvent) {
 
 function accountKind(a: AccountView | null | undefined) {
   if (!a) return '离线 / 外置登录'
-  return a.kind === 'offline' ? '离线账户' : (a.serverName ?? '外置登录')
+  if (a.kind === 'offline') return '离线账户'
+  if (a.kind === 'microsoft') return '微软账户'
+  return a.serverName ?? '外置登录'
 }
 </script>
 

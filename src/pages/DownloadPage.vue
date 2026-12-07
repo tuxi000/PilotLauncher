@@ -1,6 +1,7 @@
 <script setup lang="ts">
 // 下载页：游戏版本（含加载器）、社区资源（模组 / 整合包 / 资源包 / 光影包 / 数据包 / 地图）、下载任务
 import { computed, onMounted, ref } from 'vue'
+import { pinyinMatch } from '../pinyin'
 import Icon from '../components/Icon.vue'
 import Segmented from '../components/Segmented.vue'
 import GlassDialog from '../components/GlassDialog.vue'
@@ -69,19 +70,19 @@ onMounted(() => load(false))
 const classified = computed(() => (manifest.value?.versions ?? []).map((v) => ({ v, cat: categoryOf(v) })))
 
 const versions = computed(() => {
-  const k = keyword.value.trim().toLowerCase()
+  const k = keyword.value.trim()
   return classified.value
-    .filter((x) => x.cat === filter.value && (!k || x.v.id.toLowerCase().includes(k)))
+    .filter((x) => x.cat === filter.value && (!k || pinyinMatch(x.v.id, k) || pinyinMatch(subtitle(x.v), k)))
     .map((x) => x.v)
 })
 
 /** 官方清单里没有的早期愚人节版本（例如 2013 年的 2.0）：放在愚人节分类末尾，灰色、不能安装 */
 const offline = computed<OfflineAprilFools[]>(() => {
   if (filter.value !== 'april' || !manifest.value) return []
-  const k = keyword.value.trim().toLowerCase()
+  const k = keyword.value.trim()
   const known = new Set(manifest.value.versions.map((v) => v.id))
   return APRIL_FOOLS_OFFLINE.filter(
-    (o) => !known.has(o.id) && (!k || o.id.toLowerCase().includes(k) || o.name.toLowerCase().includes(k)),
+    (o) => !known.has(o.id) && (!k || pinyinMatch(o.id, k) || pinyinMatch(o.name, k)),
   )
 })
 

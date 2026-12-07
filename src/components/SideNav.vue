@@ -12,6 +12,7 @@ const items: { page: Page; icon: string; label: string }[] = [
   { page: 'instances', icon: 'cube', label: '实例' },
   { page: 'multiplayer', icon: 'network', label: '联机' },
   { page: 'settings', icon: 'settings', label: '设置' },
+  { page: 'more', icon: 'grid', label: '更多' },
 ]
 
 /** 联机房间进行中：导航项上显示一个小圆点（已连通为绿色，连接中为蓝色） */
@@ -47,6 +48,7 @@ function openPanel(e: MouseEvent) {
         <span class="ico">
           <Icon :name="item.icon" :size="22" />
           <span v-if="item.page === 'download' && runningTaskCount > 0" class="dot">{{ runningTaskCount }}</span>
+          <span v-if="item.page === 'more' && store.updateInfo?.hasUpdate" class="live ok" title="有新版本" />
           <span
             v-if="item.page === 'multiplayer' && room"
             class="live"

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 // 实例资源管理：模组 / 资源包 / 光影包 / 存档（启用、禁用、删除、定位文件），以及加载器补装 / 更换
 import { computed, reactive, ref, watch } from 'vue'
+import { pinyinMatch } from '../pinyin'
 import Icon from './Icon.vue'
 import Segmented from './Segmented.vue'
 import GlassDialog from './GlassDialog.vue'
@@ -92,11 +93,9 @@ watch(resourceVersion, () => {
 })
 
 const shown = computed(() => {
-  const k = keyword.value.trim().toLowerCase()
+  const k = keyword.value.trim()
   if (!k) return items.value
-  return items.value.filter(
-    (r) => r.name.toLowerCase().includes(k) || r.file.toLowerCase().includes(k) || (r.modId ?? '').toLowerCase().includes(k),
-  )
+  return items.value.filter((r) => pinyinMatch(r.name, k) || pinyinMatch(r.file, k) || pinyinMatch(r.modId, k))
 })
 const enabledCount = computed(() => items.value.filter((r) => r.enabled).length)
 

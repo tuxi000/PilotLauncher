@@ -7,11 +7,13 @@ mod auth;
 mod cleanup;
 mod commands;
 mod community;
+mod custom_download;
 mod download;
 mod instance;
 mod java;
 mod launch;
 mod minecraft;
+mod mcmod_search;
 mod modloader;
 mod paths;
 mod settings;
@@ -19,24 +21,41 @@ mod state;
 mod system;
 mod tasks;
 mod terracotta;
+mod update_check;
 mod util;
 
 use std::sync::Arc;
 
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 
 pub fn run() {
     let app = tauri::Builder::default()
         // 文件选择（导入本地整合包 / 地图）
         .plugin(tauri_plugin_dialog::init())
+        // 用系统默认浏览器打开微软登录页面（设备码流程）
+        .plugin(tauri_plugin_opener::init())
         .setup(|app| {
-            let core = state::Core::init(app.handle().clone()).map_err(|e| format!("{e:#}"))?;
+            let core = Arc::new(state::Core::init(app.handle().clone()).map_err(|e| format!("{e:#}"))?);
             let settings = core.settings();
-            app.manage(Arc::new(core));
+            app.manage(core.clone());
             if let Some(win) = app.get_webview_window("main") {
                 if let Err(e) = commands::apply_window_effect(&win, &settings.window_effect, &settings.theme) {
                     eprintln!("{e:#}");
                 }
+            }
+            // 启动后延迟几秒检查一次更新，不阻塞启动；只在有新版本时通知前端，失败/限流安静跳过
+            if settings.check_updates {
+                let core2 = core.clone();
+                tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(std::time::Duration::from_secs(4)).await;
+                    match update_check::check(&core2).await {
+                        Ok(info) if info.has_update => {
+                            let _ = core2.app.emit("update-available", info);
+                        }
+                        Ok(_) => {}
+                        Err(e) => eprintln!("检查更新失败（已静默跳过）：{e:#}"),
+                    }
+                });
             }
             Ok(())
         })
@@ -65,6 +84,7 @@ pub fn run() {
             commands::remove_account,
             commands::select_account,
             commands::get_account_skin,
+            commands::start_msa_login,
             commands::scan_cleanup,
             commands::run_cleanup,
             commands::list_java,
@@ -104,6 +124,9 @@ pub fn run() {
             commands::terracotta_join,
             commands::terracotta_leave,
             commands::terracotta_log,
+            commands::check_for_update,
+            commands::download_custom_file,
+            commands::lookup_mod_chinese_name,
         ])
         .build(tauri::generate_context!())
         .expect("PilotLauncher 启动失败");

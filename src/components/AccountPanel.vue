@@ -6,6 +6,7 @@ import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, reactive, re
 import Avatar from './Avatar.vue'
 import Icon from './Icon.vue'
 import Segmented from './Segmented.vue'
+import MsaLoginDialog from './MsaLoginDialog.vue'
 import { api, errMsg, type AccountView, type GameProfile, type ServerInfo } from '../api'
 import {
   store,
@@ -97,7 +98,9 @@ function close() {
 }
 
 function kindLabel(a: AccountView) {
-  return a.kind === 'offline' ? '离线账户' : `外置登录 · ${a.serverName ?? a.serverUrl ?? ''}`
+  if (a.kind === 'offline') return '离线账户'
+  if (a.kind === 'microsoft') return '微软账户'
+  return `外置登录 · ${a.serverName ?? a.serverUrl ?? ''}`
 }
 
 async function refreshSkin() {
@@ -130,8 +133,11 @@ async function askRemove(a: AccountView) {
 
 // ───── 添加账户 ─────
 const adding = ref(false)
-const mode = ref<'offline' | 'yggdrasil'>('offline')
+const mode = ref<'offline' | 'yggdrasil' | 'microsoft'>('offline')
 const busy = ref(false)
+/** 微软登录的步骤式对话框（设备码流程），单独弹出在账户面板之上 */
+const msaDialogOpen = ref(false)
+const msaConfigured = computed(() => store.sys?.msaConfigured ?? false)
 
 function startAdd() {
   adding.value = true
@@ -309,10 +315,15 @@ async function login(profileId?: string) {
                     @click="choose(a)"
                     @keydown.enter="choose(a)"
                   >
-                    <Avatar :name="a.name" :seed="a.uuid" :account="a" :size="36" />
+                    <span class="avatar-wrap">
+                      <Avatar :name="a.name" :seed="a.uuid" :account="a" :size="36" />
+                      <Icon v-if="a.kind === 'microsoft'" name="xbox" :size="12" class="kind-badge" />
+                    </span>
                     <div class="acc-info">
                       <div class="acc-name ellipsis">{{ a.name }}</div>
-                      <div class="acc-sub faint ellipsis">{{ kindLabel(a) }}</div>
+                      <div class="acc-sub faint ellipsis">
+                        {{ kindLabel(a) }}<span v-if="a.needsRelogin" class="relogin"> · 需要重新登录</span>
+                      </div>
                     </div>
                     <span v-if="store.settings?.selectedAccount === a.id" class="cur" title="当前账户">
                       <Icon name="check" :size="14" :stroke="2.6" />
@@ -342,6 +353,7 @@ async function login(profileId?: string) {
                 :options="[
                   { value: 'offline', label: '离线账户' },
                   { value: 'yggdrasil', label: '外置登录' },
+                  { value: 'microsoft', label: '微软账户' },
                 ]"
               />
               <Transition name="pane" mode="out-in">
@@ -360,7 +372,7 @@ async function login(profileId?: string) {
                     <span class="hint faint">UUID 按 “OfflinePlayer:玩家名” 计算，和服务器的离线模式一致。</span>
                   </div>
                 </div>
-                <div v-else key="ygg" class="form">
+                <div v-else-if="mode === 'yggdrasil'" key="ygg" class="form">
                   <div class="field">
                     <label>认证服务器</label>
                     <div class="row">
@@ -408,6 +420,17 @@ async function login(profileId?: string) {
                     </div>
                   </div>
                 </div>
+                <div v-else key="msa" class="form msa-intro">
+                  <div class="field msa-field">
+                    <div class="msa-badge"><Icon name="xbox" :size="26" /></div>
+                    <p class="faint small">
+                      用微软账户登录正版 Minecraft（Xbox Live / XSTS 换证），需要在打开的网页里输入一个代码完成登录。
+                    </p>
+                    <span v-if="!msaConfigured" class="hint warn">
+                      <Icon name="info" :size="13" /> 启动器还没配置微软登录 Client ID，暂时不能用。见 README 的“微软正版登录”说明。
+                    </span>
+                  </div>
+                </div>
               </Transition>
               <div class="actions">
                 <button v-if="store.accounts.length" class="btn" @click="adding = false">取消</button>
@@ -421,12 +444,15 @@ async function login(profileId?: string) {
                   <span v-if="busy" class="spinner" /> 添加
                 </button>
                 <button
-                  v-else
+                  v-else-if="mode === 'yggdrasil'"
                   class="btn primary"
                   :disabled="busy || !server || !username || !password"
                   @click="login()"
                 >
                   <span v-if="busy" class="spinner" /> 登录
+                </button>
+                <button v-else class="btn primary" :disabled="!msaConfigured" @click="msaDialogOpen = true">
+                  <Icon name="xbox" :size="14" /> 开始登录
                 </button>
               </div>
             </div>
@@ -434,6 +460,7 @@ async function login(profileId?: string) {
         </div>
       </section>
     </Transition>
+    <MsaLoginDialog :open="msaDialogOpen" @close="msaDialogOpen = false" @success="adding = false" />
   </Teleport>
 </template>
 
@@ -610,6 +637,44 @@ html[data-theme='dark'] .stage-floor {
 .acc-sub {
   font-size: 11.5px;
   margin-top: 1px;
+}
+.avatar-wrap {
+  position: relative;
+  flex: none;
+  display: inline-flex;
+}
+.kind-badge {
+  position: absolute;
+  right: -3px;
+  bottom: -3px;
+  padding: 2px;
+  border-radius: 50%;
+  color: #fff;
+  background: #107c10;
+  box-shadow: 0 0 0 2px var(--field-bg);
+}
+.relogin {
+  color: color-mix(in srgb, var(--warning) 80%, var(--text));
+}
+.msa-intro {
+  padding: 6px 0;
+}
+.msa-field {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  text-align: center;
+  padding: 10px 4px;
+}
+.msa-badge {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  color: #fff;
+  background: #107c10;
 }
 .cur {
   width: 22px;

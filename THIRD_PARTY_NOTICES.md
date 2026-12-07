@@ -40,3 +40,10 @@ PilotLauncher 的**源代码**以 [MIT 许可证](LICENSE) 发布。以下素材
 前端（npm）与后端（Rust crates）依赖各自遵循其许可证，详见 `package-lock.json` 与 `src-tauri/Cargo.lock` 中列出的包。
 
 账户面板的 3D 皮肤预览使用 [skinview3d](https://github.com/bs-community/skinview3d)（MIT，© Haowei Wen 等贡献者），它基于 [three.js](https://github.com/mrdoob/three.js)（MIT）。
+
+微软正版登录用到的两个新依赖：
+
+| 依赖 | 用途 | 许可 |
+| --- | --- | --- |
+| [tauri-plugin-opener](https://github.com/tauri-apps/plugins-workspace)（及前端的 `@tauri-apps/plugin-opener`） | 用系统默认浏览器打开微软登录页面 | Apache-2.0 OR MIT |
+| [keyring](https://github.com/open-source-cooperative/keyring-rs) | 把账户令牌存进 Windows 凭据管理器 | MIT OR Apache-2.0 |

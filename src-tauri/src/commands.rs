@@ -1,14 +1,16 @@
 //! 暴露给前端的 Tauri 命令。前端通过 `invoke('命令名', { 参数（camelCase） })` 调用。
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::{anyhow, bail};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use serde::Serialize;
-use tauri::State;
+use tauri::{Emitter, State};
 
 use crate::auth::offline::{offline_uuid, validate_offline_name};
 use crate::auth::skin::{self, SkinView};
+use crate::auth::{msa, secure};
 use crate::auth::store::{Account, AccountKind, AccountView};
 use crate::auth::yggdrasil::{self, GameProfile, ServerInfo};
 use crate::cleanup::{self, CleanCtx, CleanupResult, CleanupScan};
@@ -18,16 +20,19 @@ use crate::community::{
     self, Category, InstallItem, PlanItem, Platform, ProjectDetail, ResourceKind, ResourceVersion, SearchPage,
     SearchQuery,
 };
+use crate::custom_download::{self, CustomDownloadTarget};
 use crate::instance::{self, InstanceEdit, InstanceView};
 use crate::java::{detect, JavaInfo};
 use crate::launch;
+use crate::mcmod_search;
 use crate::minecraft::manifest::{get_manifest, VersionManifest};
 use crate::modloader::{self, LoaderKind, LoaderSpec, LoaderVersion};
 use crate::settings::Settings;
 use crate::state::Core;
 use crate::system;
-use crate::tasks::TaskSnapshot;
+use crate::tasks::{TaskHandle, TaskSnapshot};
 use crate::terracotta::{self, TerracottaView};
+use crate::update_check::{self, UpdateInfo};
 use crate::util::{now_ms, CmdResult, IntoCmd};
 
 type AppState<'a> = State<'a, Arc<Core>>;
@@ -88,6 +93,10 @@ pub struct SystemInfo {
     pub auto_memory_mb: u32,
     pub curseforge_configured: bool,
     pub local_config_path: Option<String>,
+    /// 微软登录（设备码流程）是否已配置 Client ID；没配置时账户面板的"添加微软账户"要禁用
+    pub msa_configured: bool,
+    /// Windows 凭据管理器是否可用；为 false 时账户令牌仍以明文存在 accounts.json 里
+    pub secure_storage_available: bool,
     /// 旧默认目录（%APPDATA%）里还有版本、且当前使用的是新默认目录时给出，用于提示迁移
     pub legacy_game_dir: Option<String>,
 }
@@ -103,6 +112,8 @@ pub async fn get_system_info(core: AppState<'_>) -> CmdResult<SystemInfo> {
         auto_memory_mb: system::auto_memory_mb(),
         curseforge_configured: core.local_config.curseforge_api_key.is_some(),
         local_config_path: core.local_config.loaded_from.clone(),
+        msa_configured: core.local_config.msa_client_id.is_some(),
+        secure_storage_available: secure::is_available(),
         legacy_game_dir: {
             let legacy = core.paths.legacy_game_dir();
             let has_versions = std::fs::read_dir(legacy.join("versions"))
@@ -242,6 +253,13 @@ pub async fn add_offline_account(core: AppState<'_>, name: String) -> CmdResult<
         username: None,
         metadata_b64: None,
         created_at: now_ms(),
+        ms_refresh_token: String::new(),
+        token_expires_at: 0,
+        skin_url: None,
+        cape_url: None,
+        slim: false,
+        needs_relogin: false,
+        secure_storage: false,
     };
     let saved = core.accounts.lock().await.upsert(account).cmd()?;
     let id = saved.id.clone();
@@ -315,6 +333,13 @@ async fn yggdrasil_login(
         username: Some(username.to_string()),
         metadata_b64: Some(info.metadata_b64.clone()),
         created_at: now_ms(),
+        ms_refresh_token: String::new(),
+        token_expires_at: 0,
+        skin_url: None,
+        cape_url: None,
+        slim: false,
+        needs_relogin: false,
+        secure_storage: false,
     };
     let saved = core.accounts.lock().await.upsert(account)?;
     let id = saved.id.clone();
@@ -372,6 +397,180 @@ pub async fn get_account_skin(core: AppState<'_>, id: String, force: Option<bool
     };
     let core = core.inner().clone();
     Ok(skin::account_skin(&core, &account, force.unwrap_or(false)).await)
+}
+
+// ───────────────────────────────────────────── 微软正版登录 ─────────────────────────────────────────────
+//
+// 设备码流程：前端先调用 start_msa_login 拿到一个任务 id，之后的每一步进度都通过 "msa-login"
+// 事件（按 taskId 过滤）推给前端；取消直接复用已有的 cancel_task(taskId)。
+
+#[derive(Serialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct MsaLoginEvent {
+    pub task_id: String,
+    /// device_code / waiting / xbox / minecraft / profile / success / error
+    pub stage: String,
+    pub user_code: Option<String>,
+    pub verification_uri: Option<String>,
+    pub expires_in: Option<u64>,
+    pub interval: Option<u64>,
+    pub message: Option<String>,
+    pub account: Option<AccountView>,
+}
+
+impl MsaLoginEvent {
+    fn new(task_id: &str, stage: &str) -> Self {
+        Self { task_id: task_id.to_string(), stage: stage.to_string(), ..Default::default() }
+    }
+}
+
+fn emit_msa(core: &Core, ev: MsaLoginEvent) {
+    let _ = core.app.emit("msa-login", ev);
+}
+
+/// 尝试自动打开一次系统默认浏览器；失败不算错误（用户还能手动点"打开浏览器登录"）
+fn open_verification_uri(url: &str) {
+    if let Err(e) = tauri_plugin_opener::open_url(url, None::<&str>) {
+        eprintln!("自动打开浏览器失败，稍后用户可手动打开：{e}");
+        let _ = open_in_explorer(url);
+    }
+}
+
+/// 轮询直到微软 access_token 下发、超时或被取消
+async fn poll_until_done(
+    core: &Core,
+    task: &TaskHandle,
+    client_id: &str,
+    device: &msa::DeviceCodeResponse,
+) -> anyhow::Result<msa::MsTokenResponse> {
+    let mut interval = device.interval.max(1);
+    let deadline = std::time::Instant::now() + Duration::from_secs(device.expires_in.max(30));
+    loop {
+        if task.is_cancelled() {
+            bail!("用户取消了登录");
+        }
+        if std::time::Instant::now() >= deadline {
+            bail!("登录代码已过期，请重新开始登录");
+        }
+        tokio::time::sleep(Duration::from_secs(interval)).await;
+        if task.is_cancelled() {
+            bail!("用户取消了登录");
+        }
+        match msa::poll_device_token(&core.http, client_id, &device.device_code).await {
+            Ok(msa::PollOutcome::Success(t)) => return Ok(t),
+            Ok(msa::PollOutcome::Pending) => continue,
+            Ok(msa::PollOutcome::SlowDown) => {
+                interval += 5;
+                continue;
+            }
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+async fn run_msa_login(core: &Arc<Core>, task: &TaskHandle, client_id: &str) -> anyhow::Result<AccountView> {
+    task.set_stage(0, 6, "正在准备登录", 0, 0);
+    emit_msa(core, MsaLoginEvent::new(&task.id, "device_code"));
+    let device = msa::request_device_code(&core.http, client_id).await?;
+
+    task.set_stage(1, 6, "等待在浏览器里完成登录", 0, 0);
+    let mut waiting = MsaLoginEvent::new(&task.id, "waiting");
+    waiting.user_code = Some(device.user_code.clone());
+    waiting.verification_uri = Some(device.verification_uri.clone());
+    waiting.expires_in = Some(device.expires_in);
+    waiting.interval = Some(device.interval.max(1));
+    emit_msa(core, waiting);
+    open_verification_uri(&device.verification_uri);
+
+    let ms_token = poll_until_done(core, task, client_id, &device).await?;
+
+    task.set_stage(2, 6, "登录 Xbox Live", 0, 0);
+    emit_msa(core, MsaLoginEvent::new(&task.id, "xbox"));
+    let xbl = msa::xbl_authenticate(&core.http, &ms_token.access_token).await?;
+
+    task.set_stage(3, 6, "获取 XSTS 票据", 0, 0);
+    let xsts = msa::xsts_authorize(&core.http, &xbl.token).await?;
+
+    task.set_stage(4, 6, "登录 Minecraft", 0, 0);
+    emit_msa(core, MsaLoginEvent::new(&task.id, "minecraft"));
+    let mc = msa::mc_login_with_xbox(&core.http, &xsts.uhs, &xsts.token).await?;
+
+    if !msa::mc_check_entitlement(&core.http, &mc.access_token).await? {
+        bail!("这个账户没有购买 Minecraft Java 版，请先在 minecraft.net 购买后再试");
+    }
+
+    task.set_stage(5, 6, "读取游戏档案", 0, 0);
+    emit_msa(core, MsaLoginEvent::new(&task.id, "profile"));
+    let profile = msa::mc_profile(&core.http, &mc.access_token).await?;
+
+    let skin = profile.skins.iter().find(|s| s.state == "ACTIVE");
+    let cape = profile.capes.iter().find(|c| c.state == "ACTIVE");
+
+    let account = Account {
+        id: uuid::Uuid::new_v4().simple().to_string(),
+        kind: AccountKind::Microsoft,
+        name: profile.name.clone(),
+        uuid: profile.id.clone(),
+        access_token: mc.access_token.clone(),
+        client_token: String::new(),
+        server_url: None,
+        server_name: None,
+        username: None,
+        metadata_b64: None,
+        created_at: now_ms(),
+        ms_refresh_token: ms_token.refresh_token.clone().unwrap_or_default(),
+        token_expires_at: now_ms() + mc.expires_in.max(1).saturating_mul(1000),
+        skin_url: skin.map(|s| s.url.clone()),
+        cape_url: cape.map(|c| c.url.clone()),
+        slim: skin.map(|s| s.variant.as_deref() == Some("SLIM")).unwrap_or(false),
+        needs_relogin: false,
+        secure_storage: false,
+    };
+
+    // 预取并缓存皮肤贴图，失败不影响登录本身
+    let _ = skin::account_skin(core, &account, false).await;
+
+    let saved = core.accounts.lock().await.upsert(account)?;
+    let id = saved.id.clone();
+    core.update_settings(|s| s.selected_account = Some(id))?;
+    Ok(AccountView::from(&saved))
+}
+
+/// 开始微软正版登录（设备码流程）。立即返回一个任务 id：
+/// - 进度和设备码通过 "msa-login" 事件（payload 带 taskId）推给前端
+/// - 取消用已有的 cancel_task(taskId)
+/// - 最终结果也能从 "task-update" 事件里看到该任务的 success / failed / cancelled
+#[tauri::command]
+pub async fn start_msa_login(core: AppState<'_>) -> CmdResult<String> {
+    let core = core.inner().clone();
+    let client_id = core
+        .local_config
+        .msa_client_id
+        .clone()
+        .ok_or_else(|| "未配置微软登录 Client ID，暂不能使用微软账户登录".to_string())?;
+    let task = core.tasks.create("微软账户登录", "msa_login");
+    let task_id = task.id.clone();
+    let core2 = core.clone();
+    let task2 = task.clone();
+    tauri::async_runtime::spawn(async move {
+        let result = run_msa_login(&core2, &task2, &client_id).await;
+        match &result {
+            Ok(view) => emit_msa(&core2, {
+                let mut ev = MsaLoginEvent::new(&task2.id, "success");
+                ev.account = Some(view.clone());
+                ev
+            }),
+            Err(e) => {
+                if !task2.is_cancelled() {
+                    let mut ev = MsaLoginEvent::new(&task2.id, "error");
+                    ev.message = Some(format!("{:#}", e));
+                    emit_msa(&core2, ev);
+                }
+            }
+        }
+        task2.finish(&result.map(|_| ()));
+    });
+    Ok(task_id)
 }
 
 // ───────────────────────── Java ─────────────────────────
@@ -455,6 +654,10 @@ pub async fn open_path(path: String) -> CmdResult<()> {
 pub async fn open_url(url: String) -> CmdResult<()> {
     if !(url.starts_with("https://") || url.starts_with("http://")) {
         return Err("只能打开 http(s) 链接".into());
+    }
+    // 优先用 tauri-plugin-opener（Tauri 官方、跨平台更规范），失败时退回 explorer 兜底
+    if tauri_plugin_opener::open_url(&url, None::<&str>).is_ok() {
+        return Ok(());
     }
     open_in_explorer(&url)
 }
@@ -732,4 +935,38 @@ pub async fn terracotta_leave(core: AppState<'_>) -> CmdResult<TerracottaView> {
 pub async fn terracotta_log(core: AppState<'_>) -> CmdResult<String> {
     let core = core.inner().clone();
     terracotta::log_tail(&core).await.cmd()
+}
+
+// ──────────────────────────────── 更新检查 ────────────────────────────────
+
+/// 请求 GitHub Releases API，和当前版本比较；只做提示，不自动下载安装。
+/// 403 / 429（限流）等错误原样返回给前端——自动检查时前端会安静吞掉，手动点“检查更新”时会提示用户重试。
+#[tauri::command]
+pub async fn check_for_update(core: AppState<'_>) -> CmdResult<UpdateInfo> {
+    update_check::check(&core).await.cmd()
+}
+
+// ──────────────────────────────── 更多 · 自定义下载 ────────────────────────────────
+
+/// 把一个直链下载到某个实例的 mods / resourcepacks / shaderpacks / 某个存档 / config，返回任务 id
+#[tauri::command]
+pub async fn download_custom_file(
+    core: AppState<'_>,
+    instance: String,
+    url: String,
+    target: CustomDownloadTarget,
+    filename: Option<String>,
+) -> CmdResult<String> {
+    let core = core.inner().clone();
+    custom_download::start(&core, instance, url, target, filename).await.cmd()
+}
+
+// ─────────────────────────── 社区资源 · 中文名联网查询 ───────────────────────────
+
+/// 中文模组名联网兜底查询：`src/modAliases.ts` 的静态表查不到时，去 MC 百科搜索页猜几个
+/// 候选英文关键词。任何失败（网络、超时、没匹配到）都已经在 `mcmod_search::lookup` 里安静
+/// 吞掉了，这里永远返回 Ok，前端据此决定要不要用这个结果——查不到就原样用用户输入去搜。
+#[tauri::command]
+pub async fn lookup_mod_chinese_name(core: AppState<'_>, keyword: String) -> CmdResult<Vec<String>> {
+    Ok(mcmod_search::lookup(&core, &keyword).await)
 }

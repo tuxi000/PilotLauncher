@@ -19,7 +19,7 @@ use tokio::sync::mpsc;
 use self::args::Vars;
 use self::crash::CrashInfo;
 use crate::auth::store::{Account, AccountKind};
-use crate::auth::{authlib, yggdrasil};
+use crate::auth::{authlib, msa, yggdrasil};
 use crate::instance::{self, InstanceMeta};
 use crate::java::{detect, runtime, JavaInfo};
 use crate::minecraft::assets::{ensure_index, prepare_legacy_assets};
@@ -30,12 +30,15 @@ use crate::minecraft::version::{load_resolved, VersionJson};
 use crate::settings::{MemoryMode, Settings};
 use crate::state::{Core, LogBuffer};
 use crate::system;
-use crate::util::split_args;
+use crate::util::{now_ms, split_args};
 
 pub const STATE_EVENT: &str = "game-state";
 pub const LOG_EVENT: &str = "game-log";
 const LOG_CAPACITY: usize = 5000;
 const LAUNCHER_NAME: &str = "PilotLauncher";
+
+/// Minecraft access_token 剩余有效期低于这个值（毫秒）就在启动前主动续期
+const TOKEN_REFRESH_MARGIN_MS: u64 = 60 * 60 * 1000;
 
 #[derive(Serialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
@@ -192,6 +195,45 @@ async fn prepare_account(core: &Core, mut account: Account) -> anyhow::Result<Au
                     root,
                     metadata_b64: account.metadata_b64.unwrap_or_default(),
                 }),
+            })
+        }
+        AccountKind::Microsoft => {
+            let remaining = account.token_expires_at.saturating_sub(now_ms());
+            let needs_refresh = account.token_expires_at == 0 || remaining < TOKEN_REFRESH_MARGIN_MS;
+            if needs_refresh {
+                let client_id = core
+                    .local_config
+                    .msa_client_id
+                    .clone()
+                    .ok_or_else(|| anyhow!("未配置微软登录 Client ID，无法续期登录状态，请到账户面板重新登录"))?;
+                if account.ms_refresh_token.is_empty() {
+                    account.needs_relogin = true;
+                    core.accounts.lock().await.update(account.clone())?;
+                    bail!("微软账户登录已过期，请到账户面板重新登录");
+                }
+                match msa::refresh_minecraft_session(&core.http, &client_id, &account.ms_refresh_token).await {
+                    Ok((mc, ms)) => {
+                        account.access_token = mc.access_token;
+                        if let Some(r) = ms.refresh_token {
+                            account.ms_refresh_token = r;
+                        }
+                        account.token_expires_at = now_ms() + mc.expires_in.max(1).saturating_mul(1000);
+                        account.needs_relogin = false;
+                        core.accounts.lock().await.update(account.clone())?;
+                    }
+                    Err(e) => {
+                        account.needs_relogin = true;
+                        let _ = core.accounts.lock().await.update(account.clone());
+                        bail!("微软账户登录已过期，请到账户面板重新登录（{:#}）", e);
+                    }
+                }
+            }
+            Ok(AuthArgs {
+                name: account.name,
+                uuid: account.uuid,
+                token: account.access_token,
+                user_type: "msa",
+                agent: None,
             })
         }
     }

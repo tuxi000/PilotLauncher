@@ -315,9 +315,12 @@ h4 {
 /* ───────── 关闭动画 ─────────
  * 界面动画关闭：所有过渡和动画几乎立即完成（Vue 的 Transition 仍能正常结束）。
  * 内置背景的流动由“背景动画”单独控制，不受影响；加载指示（转圈、不确定进度条、启动按钮的进度环）保留。 */
-html.no-motion body *:not(.ambient-host *),
-html.no-motion body *:not(.ambient-host *)::before,
-html.no-motion body *:not(.ambient-host *)::after {
+/* .splash / .splash * 是开场动画组件（SplashScreen.vue）的根元素与全部后代：开场动画必须
+ * 完整播放一遍，不受“界面动画”开关和系统 prefers-reduced-motion 影响，所以和 .ambient-host
+ * 一样整体排除在这条压缩规则之外。 */
+html.no-motion body *:not(.ambient-host *):not(.splash):not(.splash *),
+html.no-motion body *:not(.ambient-host *):not(.splash):not(.splash *)::before,
+html.no-motion body *:not(.ambient-host *):not(.splash):not(.splash *)::after {
   transition-duration: 0.01ms !important;
   transition-delay: 0s !important;
   animation-duration: 0.01ms !important;
@@ -338,9 +341,10 @@ html.no-motion body .keep-spin.keep-spin {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
+  /* 同理：系统级“减少动画”也不能压缩开场动画，排除 .splash 及其所有后代。 */
+  *:not(.splash):not(.splash *),
+  *:not(.splash):not(.splash *)::before,
+  *:not(.splash):not(.splash *)::after {
     transition-duration: 0.01ms !important;
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;

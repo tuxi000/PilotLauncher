@@ -62,12 +62,42 @@ fn default_view(error: Option<String>) -> SkinView {
 
 /// 读取账户皮肤。任何失败都不报错，只是退回默认皮肤（error 里写明原因）
 pub async fn account_skin(core: &Core, account: &Account, force: bool) -> SkinView {
-    if account.kind != AccountKind::Yggdrasil {
-        return default_view(None);
+    match account.kind {
+        AccountKind::Yggdrasil => match yggdrasil_skin(core, account, force).await {
+            Ok(v) => v,
+            Err(e) => default_view(Some(format!("{e:#}"))),
+        },
+        AccountKind::Microsoft => microsoft_skin(core, account).await,
+        AccountKind::Offline => default_view(None),
     }
-    match yggdrasil_skin(core, account, force).await {
-        Ok(v) => v,
-        Err(e) => default_view(Some(format!("{e:#}"))),
+}
+
+/// 微软账户：皮肤/披风地址来自登录（或续期）时拿到的 `minecraft/profile` 响应，已经存在账户里，
+/// 不需要再请求任何接口，只是把贴图下载并缓存到 `cache/skins/`（复用离线/外置登录同一套缓存）。
+async fn microsoft_skin(core: &Core, account: &Account) -> SkinView {
+    let dir = core.paths.skins_dir();
+    let mut error = None;
+    let skin = match account.skin_url.as_deref() {
+        Some(url) => match texture_data_url(&core.http, &dir, url).await {
+            Ok(d) => Some(d),
+            Err(e) => {
+                error = Some(format!("{e:#}"));
+                None
+            }
+        },
+        None => None,
+    };
+    let cape = match account.cape_url.as_deref() {
+        Some(url) => texture_data_url(&core.http, &dir, url).await.ok(),
+        None => None,
+    };
+    let source = if skin.is_some() { "microsoft" } else { "default" };
+    SkinView {
+        skin,
+        cape,
+        slim: account.slim,
+        source: source.to_string(),
+        error,
     }
 }
 

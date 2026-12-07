@@ -77,6 +77,7 @@ CurseForge Key 来自仓库 Secret `CURSEFORGE_API_KEY`，构建时通过环境�
    ├─ launch/               启动参数、natives、进程与日志、崩溃分析
    ├─ modloader/            Fabric / Quilt、Forge / NeoForge、OptiFine、版本列表缓存
    ├─ community/            Modrinth、CurseForge、MCIM、整合包、地图、实例内资源
+   ├─ mcmod_search.rs       MC 百科中文模组名联网查询（modAliases.ts 静态表查不到时的兜底）
    └─ terracotta/           陶瓦联机：安装、进程管理、HTTP 接口
 ```
 
@@ -154,11 +155,50 @@ CurseForge 的 `x-api-key` 只发给官方接口，不发给镜像。
 
 - 离线：UUID 按 Java `nameUUIDFromBytes` 规则由 `OfflinePlayer:<名字>` 计算
 - 外置登录：先做 API 地址指示（ALI）检测，再走 Yggdrasil 的 authenticate / refresh / validate。authlib-injector 从 BMCLAPI 或官方下载并校验，启动时加 `-javaagent` 和 `-Dauthlibinjector.yggdrasil.prebuilt`
-- 令牌目前明文存在 `accounts.json`，不保存密码
+- 微软正版登录：设备码流程（见下），账户类型 `microsoft`，和离线/外置登录三选一并列
+- 令牌默认加密存进 Windows 凭据管理器（见"令牌安全存储"），凭据管理器不可用时退回明文存 `accounts.json`；都不保存密码
+
+### 微软正版登录（设备码流程）
+
+面向个人微软账户（`consumers` 租户），不支持企业/教育账户。`auth/msa.rs` 实现，`commands.rs` 的
+`start_msa_login` 编排整个流程并通过 `"msa-login"` 事件（按 `taskId` 过滤）把每一步进度推给前端：
+
+1. `POST https://login.microsoftonline.com/consumers/oauth2/v2.0/devicecode`，`scope=XboxLive.signin offline_access`，拿到 `user_code` / `device_code` / `verification_uri` / `interval` / `expires_in`
+2. 前端显示 `user_code`，自动尝试打开一次浏览器（`tauri_plugin_opener::open_url`），同时允许手动点"打开浏览器登录"（复用现有的 `open_url` 命令，内部也是走这个插件，失败才退回 `explorer`）
+3. 后端按 `interval` 轮询 `POST .../oauth2/v2.0/token`（`grant_type=urn:ietf:params:oauth:grant-type:device_code`）：
+   `authorization_pending` 继续等；`slow_down` 把轮询间隔 +5 秒；`authorization_declined` / `expired_token` / `bad_verification_code` 直接终止并给中文提示
+4. 拿到微软 `access_token` 后依次换证：
+   - Xbox Live：`POST https://user.auth.xboxlive.com/user/authenticate`，`RpsTicket=d=<MS access token>`，拿 `Token` 和 `uhs`
+   - XSTS：`POST https://xsts.auth.xboxlive.com/xsts/authorize`，`RelyingParty=rp://api.minecraftservices.com/`；401 时解析响应里的 `XErr`：
+     `2148916233` 没有 Xbox 档案、`2148916235` 地区不支持、`2148916236`/`2148916237` 需要成年验证、`2148916238` 儿童账户需要家庭组
+   - Minecraft：`POST https://api.minecraftservices.com/authentication/login_with_xbox`，`identityToken = "XBL3.0 x=<uhs>;<XSTS token>"`；403 或正文含 `not approved` 时认为是 Mojang 还没批准这个 Client ID，单独给提示，不当成普通错误
+   - `GET .../entitlements/mcstore` 确认 `items` 里有 `game_minecraft` 或 `product_minecraft`
+   - `GET .../minecraft/profile` 拿 UUID / 用户名 / `skins` 和 `capes`（state 为 `ACTIVE` 的那条），直接复用 `auth/skin.rs` 现有的下载缓存逻辑存进 `cache/skins/`；404 表示没创建过档案
+5. 全部成功后账户类型存 `microsoft`，保存微软 `refresh_token`（续期用）、Minecraft `access_token` 及其过期时间（`tokenExpiresAt`，约 24 小时）、UUID、用户名
+
+**取消**：前端拿到 `start_msa_login` 返回的任务 id 后，直接复用已有的 `cancel_task`（和下载任务一样走 `TaskHandle` 的 `cancelled` 标记），轮询循环里每次都检查。
+
+**令牌续期**：启动游戏前（`launch::prepare_account` 的 `AccountKind::Microsoft` 分支），Minecraft `access_token` 剩余有效期 < 1 小时就用保存的微软 `refresh_token` 重新走第 4、5 步（跳过设备码），刷新失败（`invalid_grant`）则把账户标成 `needsRelogin`，启动直接报错提示去账户面板重新登录，不会真的拿着过期令牌去跑游戏。
+
+**Client ID 配置**：和 CurseForge Key 完全一样的查找顺序——`LocalConfig::load`（exe 同目录 → 数据目录 → 开发模式项目根目录的 `config.local.json` 里的 `msaClientId`），本地没配置时退回构建时通过 `PILOT_MSA_CLIENT_ID` 环境变量内置的值（`build.rs` 里加了对应的 `cargo:rerun-if-env-changed`）。没配置时 `get_system_info` 返回的 `msaConfigured=false`，账户面板据此把"微软账户"禁用，不会报错崩溃。
+
+### 令牌安全存储（Windows 凭据管理器）
+
+`auth/secure.rs` 封装 `keyring` crate（Windows 原生后端，`windows-native` feature），`auth/store.rs` 的
+`AccountStore` 在读写盘的地方接入：
+
+- `save()`：Yggdrasil / Microsoft 账户（离线账户没有真正的令牌，不参与）的 `accessToken` / `clientToken` /
+  `msRefreshToken` 推进凭据管理器（条目名 `<accountId>:<字段名>`），成功后把 `accounts.json` 里这三个字段清空，
+  标记 `secureStorage=true`；凭据管理器不可用或写入失败时，整个账户退回明文写盘（`secureStorage=false`）
+- `load()`：反过来，`secureStorage=true` 的账户从凭据管理器把这三个字段读回内存（只在内存里，不回写明文到磁盘）
+- **一次性迁移**：`load()` 时如果发现某个账户 `secureStorage=false` 但敏感字段非空（旧版本遗留的明文），且凭据管理器可用，立刻调用一次 `save()` 完成迁移——外置登录账户的令牌也会被这套迁移顺带处理掉，不用专门写外置登录的迁移代码
+- `remove()` 删除账户时，先把该账户在凭据管理器里的条目删掉，避免留下孤儿凭据
+- 凭据管理器是否可用（`secure::is_available()`，第一次调用时探测并缓存结果）通过 `get_system_info` 的 `secureStorageAvailable` 字段给前端，设置页"关于"区域据此提示"当前账户令牌未加密存储"
 
 ### 皮肤
 
 - 外置登录（`auth/skin.rs`）：请求 `{API 根地址}/sessionserver/session/minecraft/profile/{无连字符 UUID}`，取 `properties` 里 `textures` 的值做 base64 解码，得到 `textures.SKIN.url`（`metadata.model = "slim"` 是纤细手臂）和 `textures.CAPE.url`。返回 204 / 404 视为没有皮肤
+- 微软账户：皮肤/披风地址在登录（或续期）时就已经从 `minecraft/profile` 接口拿到，直接存在账户里，不需要再请求任何接口，`skin.rs` 的 `microsoft_skin` 只是把这两个地址喂给和外置登录共用的贴图下载缓存函数
 - 角色信息缓存 10 分钟（`cache\skins\profile-<哈希>.json`），网络失败时用上次的结果。贴图按地址的 SHA-1 缓存成 `cache\skins\<sha1>.png`，只接受 http(s)、PNG 文件头、2 MB 以内。贴图以 data URL 交给前端，canvas 和 WebGL 不会遇到跨域
 - 离线账户和没有皮肤的外置账户显示默认皮肤（`src/skin.ts`）：沿用 Java 版 1.19.2 及以前的规则，`UUID.hashCode()` 为奇数是 Alex，偶数是 Steve。`hashCode` 等于把 32 位十六进制 UUID 切成 4 段 32 位整数全部异或。1.19.3 起游戏改成 9 种默认皮肤，这里没跟
 - 头像（`Avatar.vue`）：用 canvas 取皮肤 (8, 8) 处 8×8 的头部，再叠 (40, 8) 处的帽子层，`image-rendering: pixelated` 放大。64×32 的旧格式皮肤帽子层完全不透明时按游戏的做法当作没有帽子。高清皮肤按宽度等比例取。不传 account 时（联机房间里的其他玩家）仍是字母头像
@@ -296,11 +336,70 @@ Java 运行时的判断：
 
 安全措施：不跟随符号链接和目录联接；单个文件删除失败（被占用、只读去掉属性后仍失败）只计数；有任务进行中时 `run_cleanup` 直接拒绝（下载中的 `.part`、安装器临时目录不能动），扫描结果里 `busy` 为 true 时前端禁用清理按钮；正在运行或正在启动的实例跳过日志和它目录里的 `.part`；有游戏在运行时不清理 Java；联机组件正在安装时不清理旧版本。勾选了旧组件时清理前会再弹一次确认，列出要删的组件。
 
+## v0.3.0 新功能实现
+
+### 开场动画
+
+重做之后不再有"只播一次"的标记（`Settings` 里原来的 `splash_shown` 字段已经整个删掉），`src/components/SplashScreen.vue` 每次启动都会完整播一遍，而且**没有任何跳过方式**（没有点击/Esc/跳过按钮，也不读取 `uiAnimation` 开关或系统 `prefers-reduced-motion`，这两个设置只在界面其它地方——页面切换过渡、`AmbientBackground` 等——继续生效）。架构：`App.vue` 现在始终挂载主 shell（`TitleBar` + `SideNav` + 页面内容），`store.init()`（后端初始化、设置加载）在 `onMounted` 里照常并行调用，不等开场动画；`SplashScreen` 作为盖在主 shell 上面的一层 `position: fixed` 遮罩（`z-index: 500`）单独渲染在模板最后，纯视觉层，播完就把自己从 DOM 里摘掉，露出早已挂载好、早已初始化的主界面。
+
+状态机 `phase: 'pending' | 'box-in' | 'ring-spin' | 'done'`（第十轮：去掉了 sweep 和 fade-out，只保留立方体入场和圆环转圈两段），`src/components/SplashScreen.vue` 用 `setTimeout` 按顺序切换：
+
+- `box-in`（0.45s）：正六边形（128.17×148px，和图标的等距立方体投影轮廓朝向一致）从 `scale(0.04)` 弹性放大到 `scale(1)`，配 `opacity` 淡入，用 `base.css` 的 `--spring`。结构上拆成两层：外层 `.box` 只负责定位/transform动画/`filter: drop-shadow`投影，内层 `.hex`（`.box` 的子元素）只负责六边形 `clip-path` 裁剪——不再把 clip-path 和 filter 叠在同一个元素上（早期版本这样写过，曾在部分 Chromium/WebView2 版本上导致立方体在动画中整体不可见）。`.hex` 内部由三个 `clip-path` 菱形瓦片（`.face-top` / `.face-left` / `.face-right`）无缝拼接，组成一个"有光照层次的立方体"：顶面 `#FAFBFF`（最亮）、左侧面 `#B5C4F9`、右侧面 `#7B95F5`（最暗），三个值都是拿 `src-tauri/icons/icon.png` 实际采样到的背景蓝（取其平均色 `#5a7bf2`）分别和白色按 97%/55%/20% 的比例混出来的，不是凑的数字
+- `ring-spin`（0.95s）：六边形外面出现一个**实心细圆环**（222px，3px 纯色实心描边，不是虚线——早期用 CSS `border-dashed`/SVG `stroke-dasharray` 都试过，虚线在旋转动画叠加时容易出现圆周渲染不稳定，改成实心边框后不再有这个问题），`transform: scale() rotate()` 单个 `@keyframes` 里从 `rotate(0deg)` 走到 `rotate(360deg)`，正好转一圈，大小不变。转完整一圈后**直接调用 `finish()` 结束整段动画**——第十轮起不再有 sweep（扫光）和 fade-out（淡出）这两段：之前几轮反复出现"动画末尾方块/圆环跑位到角落"的问题，用户明确要求去掉这些额外阶段，只保留立方体入场和圆环转圈，问题自然没有了复现的空间（整个动画全程 `.box`/`.ring` 的 `transform` 里只有固定不变的 `translate(-50%,-50%)` 居中项和逐渐变化的 `scale`/`rotate`，没有第二个会变化的位移量）
+
+全程背景是启动器图标的主色蓝（`#5a7bf2`，取自 `src-tauri/icons/icon.png` 渐变色的平均值，直接写死在 CSS 里，不跟随深浅色主题），完全盖住下面的液态玻璃背景。两段时长（box-in 0.45s + ring-spin 0.95s）总共 1400ms。不需要像之前几轮那样精确到毫秒级设计多阶段过渡——第十轮重写后的目标是"简单、不容易出渲染问题"优先于"视觉效果精确复刻"。不渲染任何"跳过"分支——组件挂载即 `play()`，不等 `store.settings`，也不读取任何动画相关设置。
+
+设置 → 外观的按钮改成"预览开场动画"（`previewSplash()`，`store.ts` 新增 `splashPreviewSeq` 计数器），点击后 `App.vue` 的 `watch` 侦测到计数变化就把 `splashDone` 重置、`splashKey` 自增强制重新创建 `SplashScreen` 组件，在当前窗口里立刻重放一遍——不需要重启，也不需要"只播一次"那套标记了。
+
+### 中文 / 拼音搜索
+
+**2a 拼音搜索现有内容**（`src/pinyin.ts`）：核心是一个 `PINYIN_MAP: Record<string, string>`，单字到全拼（小写无声调）的精简映射表，只收录启动器界面里实际会用到的高频字（版本类型、实例管理、设置项、更多页等词汇拆出来的汉字去重），故意不引入完整拼音库。`pinyinMatch(text, query)` 依次尝试：原文 `includes`、全拼 `includes`、首字母 `includes`（取每个识别到的字的拼音首字母拼起来）；`text` 为空/null 时不会抛错。查表时按字符一个个来，查不到的字直接跳过（既不参与全拼也不参与首字母），这样"退化为只参与原文匹配"是自然发生的，不需要额外分支。
+
+接入点：`GlassSelect.vue` 的选项过滤（覆盖了加载器版本、Java 列表、分类、排序等所有用到这个下拉框的地方）、`InstancesPage.vue` 的实例搜索、`InstanceDetail.vue` 的资源筛选、`DownloadPage.vue` 的游戏版本筛选（同时匹配版本号和"正式版/快照"等子标题文字）。
+
+**2b 模组资源别名翻译**（`src/modAliases.ts` 静态表 + `src-tauri/src/mcmod_search.rs` 联网兜底）：`MOD_ALIASES` 是一个 `{ zh: string, aliases: string[], keywords: string[] }[]` 数组（第三轮修正把原来耦合在一个字符串里的中文名拆成了独立的 `zh` 字段，`aliases` 专职中文俗称匹配，`keywords` 专职英文关键词，互不耦合），目前收录约 120 条高频模组/整合包，覆盖性能优化、建筑辅助、科技、魔法、冒险、UI/HUD、着色器、常见整合包等类别。`translateModKeyword(input)`（中文 -> 英文方向，供搜索框翻译用户输入）先找精确匹配（对 `zh` 或 `aliases`，忽略大小写），找不到再找子串匹配（用户输入是某个 `zh`/别名的子串，或反过来），命中就把 `keywords` 用空格拼成一个查询串返回；完全没命中就原样返回用户输入。
+
+反方向的 `findChineseName(title)`（英文 -> 中文方向，供结果列表反查显示用）：拿搜索结果返回的英文标题去匹配所有条目的 `keywords` 字段，先找完全相等（忽略大小写/首尾空格），没有精确匹配再按"整词边界"（`new RegExp(\`\\b...\\b\`, 'i')`，不是裸 `includes`）做子串匹配，这样像 `"SkyFactory 4"`、`"All the Mods 9"` 这种带版本号后缀的标题也能命中，同时避免 `"Create"` 误命中 `"Createrim"` 这种中间没有词边界的无关标题；多个候选命中时优先选匹配到的 `keyword` 更长的那条。两个方向各自用 `Map` 做结果缓存，整个过程是纯本地字典查找，不发任何网络请求，不会拖慢结果列表渲染。`CommunityBrowser.vue` 的结果卡片里：反查命中就把中文名放到主标题位置、原始英文标题挪到下面一行小字（复用 `.rc-meta` 的字号/颜色，没有生造新样式）；没命中就还是只显示英文名，和之前完全一样。
+
+这张表仍然定位为"最常见模组的快速命中表"，可以继续往 `MOD_ALIASES` 数组里加条目，但原则不变：只收录最高频、最确定的官方中文名或国内社区常见叫法，拿不准的中文俗称宁可不收录，不编造。
+
+长尾模组交给联网查询兜底：`CommunityBrowser.vue` 的 `search()` 里，静态表没命中、且用户输入含中文字符（`hasChinese()`，正则判断 CJK 统一汉字区）时，才调用新的 `api.lookupModChineseName(keyword)`（对应后端 `lookup_mod_chinese_name` 命令）去查 MC 百科。后端 `mcmod_search.rs`：
+
+- 请求 `https://search.mcmod.cn/s?key=<keyword>&filter=0`（MC 百科没有公开 API，这是搜索页），用自己写的 `percent_encode()` 逐字节百分号编码，不引入 url-encode crate
+- 用纯字符串扫描（不引入 html 解析 crate，也不引入 regex crate）从返回文本里找形如 `" (English Name)"` 的片段：扫到 `" ("` 就找最近的 `")"`，取中间内容；内容要"看起来像模组名"——必须含英文字母、只能是 ASCII 字母数字和 `'-:._&+!/` 这类常见符号、不超过 50 字符、词数不超过 8 个，否则判定为介绍文字直接丢弃；按出现顺序去重，最多留 3 个候选
+- `core: &Core` 新增 `mcmod_cache: McmodCache` 字段（`Mutex<HashMap<String, (Instant, Vec<String>)>>`），查过的关键词（包括查不到的）缓存 1 小时，避免重复请求
+- 单次请求 `.timeout(Duration::from_secs(4))`；网络错误、超时、非 2xx、没匹配到任何结果——任何一种失败都在 `lookup()` 内部用 `unwrap_or_default()` 吞掉，返回空 `Vec`，不 `bail!` 到调用方、不让命令返回 `Err`
+
+前端拿到候选词后拼接方式和静态表命中时一致（空格拼成一个查询串一起搜，候选词在前、用户原始输入在后）；查询本身包一层 `withTimeout(..., 4000)` 兜底，失败/超时都直接退回用户原始输入，不报错、不提示、不阻塞界面，搜索框只在查询期间显示一个不遮挡页面的小转圈（`.spinner.mini`）。`CommunityBrowser.vue` 的 `search()` 本来就有 `seq`/`my` 防抖去重机制，联网查询这一步也纳入同一个序号判断，避免用户连续输入时旧请求的结果盖掉新请求。
+
+已知限制：MC 百科随时可能改版，一旦搜索结果条目的 HTML 渲染方式变了（拆了标签、换了括号样式），这里的字符串扫描会直接失效——但只是"安静地查不到"，不会报错也不会崩，等效于这次联网查询没发生过。也没有做真正的 HTML 解析，候选英文名如果正好被标签从中间打断会匹配不到；也没有验证候选词和当前搜索词真的是同一个模组，极端情况下可能命中页面上其它不相关的英文名，这是"尽力而为"的兜底查询，不追求 100% 准确。
+
+### 更新检查
+
+后端 `update_check.rs`：`check(core)` 请求 `https://api.github.com/repos/tuxi000/PilotLauncher/releases/latest`（走 `core.http`，即 `download::build_client()` 生成的客户端，带 UA），403/429（限流）或其它非 2xx 直接 `bail!`，草稿/预发布也跳过。版本号比较 `version_gt(a, b)` 手写实现，不引入 semver crate：去掉开头的 `v`/`V`，按 `.`/`-`/`+` 切段，每段只取开头的连续数字字符（非数字直接截断，比如 `"0.3.0-beta"` 的第三段解析成 `0`），逐段比较，段数不一致的按 0 补齐，只处理 `x.y.z` 这种形式。
+
+触发时机：`lib.rs` 的 `setup()` 里，`settings.check_updates` 为真时 `tauri::async_runtime::spawn` 一个任务，`sleep(4s)` 后调用 `update_check::check`，有新版本才 `emit("update-available", info)`，不阻塞启动；失败或没有新版本都只 `eprintln!`，不打扰用户。手动点击走 `commands::check_for_update`，前端 `checkForUpdateNow()`（`store.ts`）无论成功失败都给反馈："已是最新版本" / "检查失败，请稍后重试" / 发现新版本时的 toast。
+
+UI：设置页顶部的卡片（有更新时才显示，复用资源详情页同一个 `markdown.ts` 的 `renderBody` 渲染发布说明）+ 侧边栏"更多"图标右上角的小圆点（`SideNav.vue`，和联机房间状态点同一套 CSS）。点"查看发行页"用现有的 `open_url` 命令在系统浏览器打开 `html_url`，不在应用内下载替换。
+
+### 更多页 · 自定义下载文件
+
+`src/pages/MorePage.vue` 三块：帮助链接卡片（点击走 `open_url`）、自定义下载表单、反馈入口（跳 GitHub Issues）。
+
+自定义下载走新的后端模块 `custom_download.rs`：
+
+- 目标目录 `CustomTargetKind`：`Mods` / `Resourcepacks` / `Shaderpacks`（分别对应实例目录下的 `mods` / `resourcepacks` / `shaderpacks`）、`Config`（`config`）、`Save`（`saves/<存档名>`，存档名校验不含 `/`、`\`、`..`）。这几个子目录名和 `instance.rs` 的 `SUBDIRS` 常量一致。
+- 文件名解析：先用 `filename_override`（用户手动填的），否则 `HEAD` 请求一次目标 URL，读 `Content-Disposition`（支持 `filename="x"` 和 `filename*=UTF-8''x` 两种写法）；都没有就从 URL 最后一段猜，手写了一个极简的百分号解码（找不到就原样保留对应字节，不会崩）。文件名统一过一遍 `community::safe_file_name` 清洗（拒绝路径穿越、非法字符），这是复用已有的校验函数，不是重新写一套规则。
+- 安全检查（类型匹配）：下载完成后比较实际扩展名和目标文件夹的"期望扩展名"（`mods` 期望 `.jar`，`resourcepacks` / `shaderpacks` 期望 `.zip`，`save` / `config` 不做检查）。不一致时只通过 `custom-download-warning` 事件提示一句话（前端转成 toast），不阻止下载、不删除已下载的文件、也不需要用户二次确认——按需求"宁可少拦截"。前端在提交前也会用猜到的文件名做一次同样的预判，展示一句不阻塞的警示文字。
+- 进度复用现有任务机制：`core.tasks.create` + `spawn_task` + `download::download_all`，和模组安装、Java 下载走的是同一套 `TaskHandle`，所以进度一样会出现在"下载 → 任务"卡片里，`kind` 标成 `"custom_download"`（`store.ts` 的任务完成提示 `notable` 列表加了这一项,所以成功/失败也会弹 toast）。
+
+前端 `GlassSelect` 复用了已有的实例选择（参考 `ImportDialog.vue` 的 `instanceOptions` 写法）和存档选择（参考 `ResourceDetail.vue` 安装数据包时的 `saveOptions` + `api.listSaves` 写法），没有发明新的选择器组件。
+
 ## 已知限制
 
 - 只支持 Windows x64
-- 没有微软正版登录
-- 账户令牌明文保存
+- 微软正版登录需要自己配置经 Mojang 批准的 Client ID（见"微软正版登录"一节），没配置时该功能禁用
+- 账户令牌默认存进 Windows 凭据管理器；凭据管理器不可用时才会退回明文存 `accounts.json`
 - Java 8 不支持 `@argfile`，classpath 特别长时可能超过 Windows 命令行长度上限（原版不会碰到）
 - 1.5 以前没有安装器的 Forge 不支持
 - OptiFine 单独安装时如果只能用官方 `launchwrapper:1.12`，只能在 Java 8 上运行
@@ -312,3 +411,7 @@ Java 运行时的判断：
 - 离线账户不能设置自定义皮肤
 - 3D 皮肤预览需要 WebGL，显卡驱动不支持时面板里只显示头像
 - 清理时日志文件如果被别的程序占用会跳过，只在结果里计数
+- 拼音映射表是精简版，多音字只取最常用的一个读音，个别词可能搜不出来；没收录的汉字退化为只参与原文匹配
+- 模组别名静态表只收最常见的二十多条，长尾模组交给 MC 百科联网查询兜底；联网查询依赖 mcmod.cn 搜索页目前的文本格式，对方改版就会安静失效，退回原样搜索
+- 中文别名/拼音候选词是拼成一个查询串一起搜，不是对每个候选词分别发请求再取并集，复杂场景（比如一个词同时匹配多个风马牛不相及的别名）效果会打折扣
+- 自定义下载的文件类型校验只是扩展名提示，不读文件内容魔数，也不会在类型不符时拦截用户

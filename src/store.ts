@@ -13,6 +13,7 @@ import {
   type GameStateEvent,
   type InstanceView,
   type MissingEvent,
+  type UpdateInfo,
   type ResourceKind,
   type Settings,
   type SystemInfo,
@@ -23,7 +24,7 @@ import { applyEffect, applyPalette, applyRefraction, applyTheme } from './theme'
 import { applyMotion, recentPointer } from './motion'
 import { loadSkins } from './skin'
 
-export type Page = 'home' | 'download' | 'instances' | 'multiplayer' | 'settings'
+export type Page = 'home' | 'download' | 'instances' | 'multiplayer' | 'settings' | 'more'
 export type DownloadTab = 'versions' | 'tasks' | ResourceKind
 
 /** 本地导入请求：文件路径 + 期望的类型（拖放或文件选择） */
@@ -69,10 +70,14 @@ export const store = reactive({
   accountPanelOrigin: null as { x: number; y: number } | null,
   logInstance: null as string | null,
   crash: null as { instance: string; info: CrashInfo } | null,
+  /** 后台自动检查更新发现的新版本信息；为空表示还没检查或没有新版本 */
+  updateInfo: null as UpdateInfo | null,
   /** 自定义背景图的 data URL；为空时显示内置的 AmbientBackground（配色见 settings.backgroundPalette） */
   backgroundUrl: null as string | null,
   /** 联机组件（Terracotta | 陶瓦联机）的状态，由 terracotta-state 事件更新 */
   terracotta: null as TerracottaView | null,
+  /** 每次自增一次,App.vue watch 到变化后重新挂载一次 SplashScreen(“预览开场动画”用) */
+  splashPreviewSeq: 0,
 })
 
 let toastSeq = 0
@@ -87,6 +92,11 @@ export function toast(text: string, kind: Toast['kind'] = 'info', ms = 3600) {
 
 export function toastError(e: unknown) {
   toast(errMsg(e), 'error', 6000)
+}
+
+/** 设置页“预览开场动画”按钮:开场动画现在每次启动都会播,这里只是让用户能在当前会话里再看一遍 */
+export function previewSplash() {
+  store.splashPreviewSeq++
 }
 
 export const currentInstance = computed<InstanceView | null>(() => {
@@ -240,6 +250,9 @@ export function isBusy(name: string | null | undefined): boolean {
 
 export async function launchInstance(name: string) {
   if (isBusy(name)) return
+  // 防御性清理：正常情况下走到这里时不会有残留的 running 延迟定时器（isBusy 已经挡住了重复启动），
+  // 这里兜底一下，避免极端情况下出现“旧定时器之后把新一轮的状态又改回 running”的问题
+  clearRunningDelay(name)
   store.games[name] = {
     instance: name,
     state: 'preparing',
@@ -302,7 +315,48 @@ export async function requestImport(kind: 'world' | 'modpack', instance?: string
   if (path) store.importRequest = { path, hint: kind, instance: instance ?? null }
 }
 
+/** 手动点"检查更新":有新版本写进 store.updateInfo 并提示;已是最新或失败都要给反馈(自动检查不会调用这个) */
+export async function checkForUpdateNow(): Promise<void> {
+  try {
+    const info = await api.checkForUpdate()
+    if (info.hasUpdate) {
+      store.updateInfo = info
+      toast(`发现新版本 v${info.latestVersion}`, 'success')
+    } else {
+      store.updateInfo = null
+      toast('已是最新版本', 'success')
+    }
+  } catch (e) {
+    toast('检查失败，请稍后重试', 'error')
+    console.warn('检查更新失败', e)
+  }
+}
+
 let initialized = false
+
+// ───── “运行中”状态展示延迟（纯前端行为，见 settings.runningStateDelaySecs） ─────
+// 后端一旦 spawn 成功就会立刻上报 running；但游戏窗口真正弹出通常还要再等几秒到几十秒。
+// 这里按实例名分别维护一个定时器：收到 running 先不切换 store.games，等延迟到了才切换为 running；
+// 如果延迟期间收到 exited / error，立刻清掉定时器并按新状态处理，不等延迟。
+const runningDelayTimers = new Map<string, ReturnType<typeof setTimeout>>()
+
+function clearRunningDelay(name: string) {
+  const t = runningDelayTimers.get(name)
+  if (t !== undefined) {
+    clearTimeout(t)
+    runningDelayTimers.delete(name)
+  }
+}
+
+/** 真正把 running 事件应用到 store（延迟到点后，或延迟为 0 时立即调用） */
+function applyRunningState(ev: GameStateEvent) {
+  store.games[ev.instance] = ev
+  api.gameLog(ev.instance).then((lines) => {
+    // 后端缓冲区包含启动信息头与已产生的日志，以它为准
+    if (lines.length >= (store.logs[ev.instance]?.length ?? 0)) store.logs[ev.instance] = lines
+  }).catch(() => {})
+  refreshInstances()
+}
 
 export async function init() {
   if (initialized) return
@@ -312,7 +366,7 @@ export async function init() {
     const prev = store.tasks[e.payload.id]
     store.tasks[e.payload.id] = e.payload
     if (prev?.status === 'running' && e.payload.status !== 'running') {
-      const notable = ['install', 'repair', 'community', 'world'].includes(e.payload.kind)
+      const notable = ['install', 'repair', 'community', 'world', 'custom_download'].includes(e.payload.kind)
       if (e.payload.status === 'success' && notable) {
         toast(`${e.payload.title} 完成`, 'success')
       } else if (e.payload.status === 'failed') {
@@ -335,24 +389,49 @@ export async function init() {
 
   await listen<GameStateEvent>(EVENTS.gameState, (e) => {
     const ev = e.payload
-    store.games[ev.instance] = ev
     if (ev.state === 'running') {
-      api.gameLog(ev.instance).then((lines) => {
-        // 后端缓冲区包含启动信息头与已产生的日志，以它为准
-        if (lines.length >= (store.logs[ev.instance]?.length ?? 0)) store.logs[ev.instance] = lines
-      }).catch(() => {})
-      refreshInstances()
-    } else if (ev.state === 'exited') {
+      // 收到 running：先打断上一个还没触发的延迟（正常不会有，防御性处理），再按设置里的秒数延迟展示
+      clearRunningDelay(ev.instance)
+      const rawDelay = store.settings?.runningStateDelaySecs ?? 8
+      const delaySec = Number.isFinite(rawDelay) ? Math.max(0, rawDelay) : 8
+      const delayMs = Math.round(delaySec * 1000)
+      if (delayMs <= 0) {
+        applyRunningState(ev)
+      } else {
+        // 延迟期间 UI 不更新：store.games 继续保留上一个 preparing 状态（“启动中”文案）
+        const timer = setTimeout(() => {
+          runningDelayTimers.delete(ev.instance)
+          applyRunningState(ev)
+        }, delayMs)
+        runningDelayTimers.set(ev.instance, timer)
+      }
+      return
+    }
+
+    // exited / error（以及其它任何状态，如 preparing 的后续步骤）：立刻打断尚未触发的延迟，立刻按新状态处理
+    clearRunningDelay(ev.instance)
+    store.games[ev.instance] = ev
+    if (ev.state === 'exited') {
       if (ev.crash) store.crash = { instance: ev.instance, info: ev.crash }
       else toast(ev.message ?? '游戏已退出')
       refreshInstances()
     } else if (ev.state === 'error') {
       toast(ev.message ?? '启动失败', 'error', 8000)
+      // 微软账户登录过期等情况，后端会把账户标成需要重新登录；刷新一下账户列表让面板及时反映
+      void refreshAccounts()
     }
   })
 
   await listen<MissingEvent>(EVENTS.missing, (e) => {
     store.missing = e.payload
+  })
+
+  await listen<UpdateInfo>(EVENTS.updateAvailable, (e) => {
+    store.updateInfo = e.payload
+  })
+
+  await listen<{ taskId: string; message: string }>(EVENTS.customDownloadWarning, (e) => {
+    toast(e.payload.message, 'info', 8000)
   })
 
   // 拖放导入：把 .zip / .mrpack 拖进窗口

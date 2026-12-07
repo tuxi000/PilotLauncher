@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed, onMounted, type Component } from 'vue'
+import { computed, onMounted, ref, watch, type Component } from 'vue'
 import TitleBar from './components/TitleBar.vue'
+import SplashScreen from './components/SplashScreen.vue'
 import SideNav from './components/SideNav.vue'
 import ToastHost from './components/ToastHost.vue'
 import AccountPanel from './components/AccountPanel.vue'
@@ -16,6 +17,7 @@ import DownloadPage from './pages/DownloadPage.vue'
 import InstancesPage from './pages/InstancesPage.vue'
 import SettingsPage from './pages/SettingsPage.vue'
 import MultiplayerPage from './pages/MultiplayerPage.vue'
+import MorePage from './pages/MorePage.vue'
 import { store, init, type Page } from './store'
 
 const pages: Record<Page, Component> = {
@@ -24,8 +26,22 @@ const pages: Record<Page, Component> = {
   instances: InstancesPage,
   multiplayer: MultiplayerPage,
   settings: SettingsPage,
+  more: MorePage,
 }
 const current = computed(() => pages[store.page])
+
+// 开场动画只是盖在主界面上面的一层遮罩,主界面始终挂载(不等开场动画),
+// 后端初始化、设置加载照常并行进行。splashKey 变化时强制重新创建 SplashScreen,
+// 用于"设置->外观"里的"预览开场动画"按钮重新播放一遍。
+const splashDone = ref(false)
+const splashKey = ref(0)
+watch(
+  () => store.splashPreviewSeq,
+  () => {
+    splashKey.value++
+    splashDone.value = false
+  },
+)
 
 onMounted(init)
 </script>
@@ -73,6 +89,7 @@ onMounted(init)
       </div>
     </Transition>
   </div>
+  <SplashScreen v-if="!splashDone" :key="splashKey" @done="splashDone = true" />
 </template>
 
 <style scoped>

@@ -70,6 +70,20 @@ Windows only for now.
 **Portable**
 - Game files and launcher data live in a `.minecraft` folder next to the program by default, so you can move the whole folder anywhere
 
+**Search**
+- Version filtering on the Download page, the instance list, instance resource management, and every dropdown (`GlassSelect`) now support pinyin search — type initials or full pinyin to find Chinese names
+- The community resource search box recognizes common Chinese nicknames for mods/modpacks (e.g. "机械动力" for Create, "光影" for Iris) and translates them into English keywords before searching
+
+**Update check**
+- A few seconds after launch, the app silently checks GitHub for the latest release and compares it with the current version; a new version only shows a notice on the Settings page, never auto-downloads — opening the release page is one click away
+- The Settings page also has a manual "Check for updates" button, and auto-check can be turned off
+
+**More**
+- A new "More" page: help links (Chinese Minecraft Wiki, etc.), downloading an arbitrary direct link into an instance's mods / resourcepacks / shaderpacks / a save / config, and a feedback entry
+
+**Splash screen**
+- A short splash animation built from the app's own icon plays once per install/data directory on first launch; it can be replayed from Settings, and is skipped entirely when the system "reduce motion" setting or the in-app "UI animation" toggle is off
+
 ## Download
 
 | Source | Notes |

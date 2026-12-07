@@ -1,6 +1,6 @@
 [package]
 name = "pilot-launcher"
-version = "0.2.0"
+version = "0.3.0"
 description = "PilotLauncher - 液态玻璃风格的 Minecraft 启动器"
 authors = ["PilotLauncher Contributors"]
 license = "MIT"
@@ -15,9 +15,14 @@ crate-type = ["rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+# devtools：排查开场动画渲染问题时临时开过这个 feature（方便用 F12 打开 WebView2 开发者
+# 工具核对实际 DOM/CSS），排查已经结束（决定重做动画而不是继续排查），改回空 features，
+# 避免正式发布的 exe 里普通用户也能打开调试工具。
 tauri = { version = "2", features = [] }
 # 文件选择对话框（导入本地整合包 / 地图）。新版插件要求较新的 Rust（官方文档写明 ≥ 1.90），setup-env 安装的最新 stable 满足
 tauri-plugin-dialog = "2"
+# 用系统默认浏览器打开微软登录页面（设备码流程）
+tauri-plugin-opener = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["full"] }
@@ -36,6 +41,9 @@ anyhow = "1"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_SystemInformation"] }
+# 账户令牌安全存储（Windows 凭据管理器）。v3 分支需要显式开启平台 feature，
+# 用的是经典稳定的 Entry::new / set_password / get_password / delete_credential API。
+keyring = { version = "3", default-features = false, features = ["windows-native"] }
 
 [profile.release]
 codegen-units = 1

@@ -85,6 +85,13 @@ pub struct Settings {
     pub ui_animation: bool,
     /// 启动游戏后启动器的行为：keep / minimize
     pub launcher_visibility: String,
+    /// 是否在启动后台自动检查一次更新（默认开启），手动点“检查更新”不受此开关影响
+    #[serde(default = "default_true")]
+    pub check_updates: bool,
+    /// 收到后端“running”事件后，界面继续展示“启动中”文案的秒数，到点才切换为“运行中”
+    /// （纯前端 UI 展示行为，不影响后端启动逻辑本身；0 = 不延迟，立刻显示运行中）
+    #[serde(default = "default_running_state_delay_secs")]
+    pub running_state_delay_secs: u32,
 }
 
 /// 背景配色的合法取值
@@ -96,6 +103,10 @@ fn default_background_palette() -> String {
 
 fn default_true() -> bool {
     true
+}
+
+fn default_running_state_delay_secs() -> u32 {
+    8
 }
 
 impl Default for Settings {
@@ -123,6 +134,8 @@ impl Default for Settings {
             background_animation: true,
             ui_animation: true,
             launcher_visibility: "keep".into(),
+            check_updates: true,
+            running_state_delay_secs: default_running_state_delay_secs(),
         }
     }
 }
@@ -155,6 +168,8 @@ impl Settings {
         if !BACKGROUND_PALETTES.contains(&self.background_palette.as_str()) {
             self.background_palette = default_background_palette();
         }
+        // 延迟秒数做一个合理上限保护（避免被设成天文数字导致界面看起来“卡死”）；下限 0 由 u32 天然保证
+        self.running_state_delay_secs = self.running_state_delay_secs.min(600);
         for opt in [&mut self.java_path, &mut self.game_dir, &mut self.background_image] {
             if opt.as_deref().map(|s| s.trim().is_empty()).unwrap_or(false) {
                 *opt = None;
@@ -169,6 +184,8 @@ impl Settings {
 pub struct LocalConfig {
     /// CurseForge API Key
     pub curseforge_api_key: Option<String>,
+    /// 微软登录（设备码流程）用的 Azure 应用 Client ID；未配置时账户面板里的"添加微软账户"禁用
+    pub msa_client_id: Option<String>,
     /// 读取到配置的文件路径（仅用于展示）
     #[serde(skip_deserializing)]
     pub loaded_from: Option<String>,
@@ -204,6 +221,14 @@ impl LocalConfig {
                     {
                         cfg.curseforge_api_key = None;
                     }
+                    if cfg
+                        .msa_client_id
+                        .as_deref()
+                        .map(|k| k.trim().is_empty() || k.contains("在此填写"))
+                        .unwrap_or(false)
+                    {
+                        cfg.msa_client_id = None;
+                    }
                     cfg.loaded_from = Some(path.display().to_string());
                     found = Some(cfg);
                     break;
@@ -218,6 +243,14 @@ impl LocalConfig {
                 if !key.is_empty() {
                     cfg.curseforge_api_key = Some(key.to_string());
                     cfg.loaded_from = Some("构建时内置".to_string());
+                }
+            }
+        }
+        if cfg.msa_client_id.is_none() {
+            if let Some(id) = option_env!("PILOT_MSA_CLIENT_ID") {
+                let id = id.trim();
+                if !id.is_empty() {
+                    cfg.msa_client_id = Some(id.to_string());
                 }
             }
         }

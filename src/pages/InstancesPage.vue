@@ -1,6 +1,7 @@
 <script setup lang="ts">
 // 实例页：实例的增删改查（版本隔离：每个实例独立的 versions/<名称>/ 游戏目录）
 import { computed, reactive, ref } from 'vue'
+import { pinyinMatch } from '../pinyin'
 import Icon from '../components/Icon.vue'
 import InstanceIcon from '../components/InstanceIcon.vue'
 import GlassDialog from '../components/GlassDialog.vue'
@@ -25,8 +26,9 @@ import {
 
 const keyword = ref('')
 const list = computed(() => {
-  const k = keyword.value.trim().toLowerCase()
-  return store.instances.filter((i) => !k || i.name.toLowerCase().includes(k) || i.mcVersion.toLowerCase().includes(k))
+  const k = keyword.value.trim()
+  if (!k) return store.instances
+  return store.instances.filter((i) => pinyinMatch(i.name, k) || pinyinMatch(i.mcVersion, k))
 })
 
 /** 直接打开实例的游戏目录 versions/<实例名>/ */

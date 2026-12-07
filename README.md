@@ -47,6 +47,7 @@ PilotLauncher 是一个用 Tauri（Rust + Vue）写的 Minecraft 启动器，界
 **账户**
 - 离线登录
 - 外置登录（authlib-injector），可以用 LittleSkin 等皮肤站账户
+- 微软正版登录（设备码流程）：账户面板里选"微软账户"，浏览器打开后输入页面上显示的代码即可登录。自己编译的版本需要配置 `msaClientId` 才能用，见下面"从源码构建"；Releases 里下载的版本是否内置取决于发布时是否配置了对应的构建变量
 - 点左下角的头像打开账户面板，能拖着转动皮肤的 3D 模型。外置登录显示皮肤站上的皮肤和披风，离线账户显示默认的 Steve 或 Alex
 - 首页的账户卡片可以直接切换账户，头像用的是皮肤的头部
 
@@ -67,6 +68,20 @@ PilotLauncher 是一个用 Tauri（Rust + Vue）写的 Minecraft 启动器，界
 
 **便携**
 - 游戏文件和启动器数据默认都放在程序旁边的 `.minecraft` 文件夹里，整个文件夹拷走就能用
+
+**搜索**
+- 下载页的游戏版本筛选、实例列表、实例资源管理、以及各处的下拉选择框都支持拼音搜索，打声母或全拼就能找到中文名称
+- 模组/整合包等社区资源的搜索框支持常见中文别名（比如“机械动力”“光影”），常见词走内置表直接翻译，长尾模组名查不到映射时会联网查 MC 百科猜一下，查不到也不影响正常搜索；搜索结果列表也会反过来查这张内置表，模组的英文标题能对上号的，列表里直接显示中文名（英文原名放在下面一行小字），对不上号的还是只显示英文名
+
+**更新检查**
+- 启动几秒后在后台静默检查一次最新版本，发现新版本只在设置页提示，不会自动下载安装，点一下才会打开发行页
+- 设置页可以手动点“检查更新”，也可以关掉自动检查
+
+**更多**
+- 左侧“更多”页：中文 Minecraft Wiki 等帮助链接、把任意直链下载到某个实例的 mods / 资源包 / 光影包 / 存档 / config、反馈入口
+
+**开场动画**
+- 每次启动都会放一段开场动效（六边形方块放大成一个有光照层次的立方体、外面转一圈圆环，转完直接显示主界面），1 秒多一点，全程不会跳过；设置里也能随时预览
 
 ## 下载
 
@@ -148,6 +163,8 @@ scripts\build.bat
 `build.bat` 可以加参数：`-NpmMirror` 用国内 npm 镜像，`-Bundle nsis` 生成安装包，`-Debug` 生成调试版本。
 
 **CurseForge API Key**：复制 `config.local.example.json` 为 `config.local.json`，填入你自己的 Key（在 [CurseForge for Studios](https://console.curseforge.com/) 申请）。这个文件不会被提交到 Git。
+
+**微软正版登录**：同样在 `config.local.json` 里填 `msaClientId`。需要自己在 [Azure Portal](https://portal.azure.com) 注册一个应用拿到 Client ID（公开客户端、允许设备码流程），再到 [aka.ms/mce-reviewappid](https://aka.ms/mce-reviewappid) 提交给 Mojang 审批——没通过审批时登录会卡在"Minecraft 登录失败"这一步。这两步怎么填、怎么提交，之前对话里已经给过详细引导，这里不重复。没配置时账户面板里的"微软账户"会显示为禁用。
 
 项目结构、下载源规则、加载器安装流程等实现细节见 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)。
 

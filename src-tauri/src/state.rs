@@ -11,6 +11,7 @@ use tauri::{AppHandle, Manager};
 use crate::auth::store::AccountStore;
 use crate::download::{self, source};
 use crate::minecraft::manifest::VersionManifest;
+use crate::mcmod_search::McmodCache;
 use crate::paths::{GameDirs, Paths};
 use crate::settings::{LocalConfig, Settings};
 use crate::tasks::TaskManager;
@@ -34,6 +35,8 @@ pub struct Core {
     pub logs: Mutex<HashMap<String, LogBuffer>>,
     /// 联机组件（Terracotta | 陶瓦联机）
     pub terracotta: crate::terracotta::Manager,
+    /// MC 百科中文模组名查询的内存缓存(src/modAliases.ts 静态表查不到时的联网兜底)
+    pub mcmod_cache: McmodCache,
 }
 
 impl Core {
@@ -58,6 +61,7 @@ impl Core {
             launching: Mutex::new(HashSet::new()),
             logs: Mutex::new(HashMap::new()),
             terracotta: crate::terracotta::Manager::new()?,
+            mcmod_cache: McmodCache::new(),
             paths,
         })
     }

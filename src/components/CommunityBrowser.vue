@@ -5,6 +5,7 @@ import Icon from './Icon.vue'
 import Segmented from './Segmented.vue'
 import ResourceDetail from './ResourceDetail.vue'
 import GlassSelect from './GlassSelect.vue'
+import { translateModKeyword, hasChinese, findChineseName } from '../modAliases'
 import type { SelectOption } from '../selectOption'
 import { loaderIcon } from '../instanceIcons'
 import {
@@ -56,6 +57,8 @@ const error = ref('')
 const notices = ref<string[]>([])
 const broken = reactive<Record<string, boolean>>({})
 const selected = ref<ResourceSummary | null>(null)
+/** 正在联网查 MC 百科猜中文模组名对应的英文关键词(静态表没命中、输入含中文时才会触发) */
+const translating = ref(false)
 
 const gameVersions = ref<string[]>([])
 const categories = ref<Category[]>([])
@@ -84,6 +87,17 @@ const targetInst = computed(
   () => store.instances.find((i) => i.name === store.communityTarget) ?? currentInstance.value ?? null,
 )
 
+/** 给一个 promise 包一层超时,到点就 reject,避免联网查询卡住搜索框 */
+function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const t = window.setTimeout(() => reject(new Error('timeout')), ms)
+    p.then(
+      (v) => { window.clearTimeout(t); resolve(v) },
+      (e) => { window.clearTimeout(t); reject(e) },
+    )
+  })
+}
+
 let seq = 0
 async function search(reset = true) {
   if (blocked.value) {
@@ -102,10 +116,34 @@ async function search(reset = true) {
   loading.value = true
   error.value = ''
   try {
+    // 中文别名/俗称 -> 搜索关键词:静态表(modAliases.ts)优先,命中就直接用,不联网,最快最稳;
+    // 没命中且输入里有中文字符时,才联网查 MC 百科搜索页兜底猜几个英文关键词(有 4 秒超时保护,
+    // 失败/超时/没查到都安静退回用户原始输入,绝不能让这一步拖慢或卡住搜索体验)
+    const rawKeyword = keyword.value.trim()
+    let effectiveKeyword = ''
+    if (rawKeyword) {
+      const staticHit = translateModKeyword(rawKeyword)
+      if (staticHit !== rawKeyword) {
+        effectiveKeyword = staticHit
+      } else if (hasChinese(rawKeyword)) {
+        if (my === seq) translating.value = true
+        try {
+          const candidates = await withTimeout(api.lookupModChineseName(rawKeyword), 4000)
+          effectiveKeyword = candidates.length ? `${candidates.join(' ')} ${rawKeyword}` : rawKeyword
+        } catch {
+          effectiveKeyword = rawKeyword
+        } finally {
+          if (my === seq) translating.value = false
+        }
+      } else {
+        effectiveKeyword = rawKeyword
+      }
+    }
+    if (my !== seq) return
     const res = await api.communitySearch({
       platform: effectivePlatform.value,
       kind: props.kind,
-      keyword: keyword.value.trim(),
+      keyword: effectiveKeyword,
       mcVersion: mcVersion.value || null,
       loader: hasLoaderFilter.value ? loader.value || null : null,
       category: category.value || null,
@@ -191,6 +229,7 @@ function importLocal() {
       <div class="search">
         <Icon name="search" :size="16" class="faint" />
         <input v-model="keyword" class="input" :placeholder="`搜索${KIND_LABEL[kind]}`" @keydown.enter="search(true)" />
+        <span v-if="translating" class="spinner mini" title="正在查询中文名…" />
       </div>
       <Segmented
         v-if="!isWorld"
@@ -263,7 +302,13 @@ function importLocal() {
           />
           <span v-else class="ico ph"><Icon :name="KIND_ICON[kind]" :size="22" /></span>
           <div class="rc-body">
-            <div class="rc-title ellipsis" :title="h.title">{{ h.title }}</div>
+            <!-- 结果列表显示:英文标题去 modAliases.ts 反查中文名(纯本地字典查找,不联网,不影响渲染速度)。
+                 查到了:主标题显示中文名,原始英文标题挪到下面一行小字里(复用和 .rc-meta 一样的
+                 字号/颜色,不生造新样式);查不到:还是只显示英文名,和之前完全一样。 -->
+            <div class="rc-title ellipsis" :title="h.title">{{ findChineseName(h.title) || h.title }}</div>
+            <div v-if="findChineseName(h.title)" class="rc-sub faint ellipsis" :title="h.title">
+              {{ h.title }}
+            </div>
             <div class="rc-meta faint ellipsis">
               <span v-if="h.author">{{ h.author }} · </span>
               <Icon name="download" :size="12" class="inline" /> {{ formatCount(h.downloads) }}
@@ -319,6 +364,14 @@ function importLocal() {
 }
 .search .input {
   padding-left: 34px;
+}
+.search .spinner.mini {
+  position: absolute;
+  right: 10px;
+  top: 50%;
+  width: 14px;
+  height: 14px;
+  margin-top: -7px;
 }
 .flt {
   width: 140px;
@@ -399,6 +452,10 @@ function importLocal() {
 .rc-title {
   font-weight: 650;
   font-size: 14.5px;
+}
+.rc-sub {
+  /* 和 .rc-meta 统一字号/颜色(faint),只是单独一行放原始英文标题,不生造新样式 */
+  font-size: 11.5px;
 }
 .rc-meta {
   font-size: 11.5px;

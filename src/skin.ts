@@ -57,7 +57,8 @@ export function skinError(id: string | null | undefined): string | null {
 
 /** 读取外置登录账户的皮肤（后端会缓存到 cache/skins/）；离线账户不需要请求 */
 export async function loadSkin(acc: AccountView, force = false) {
-  if (acc.kind !== 'yggdrasil') return
+  // 离线账户没有真正的皮肤来源；外置登录和微软账户都走后端的 get_account_skin
+  if (acc.kind === 'offline') return
   if (state.loading[acc.id]) return
   if (!force && state.skins[acc.id]) return
   state.loading[acc.id] = true

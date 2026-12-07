@@ -7,6 +7,7 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import Icon from './Icon.vue'
 import { iconUrl } from '../instanceIcons'
+import { pinyinMatch } from '../pinyin'
 import type { SelectOption } from '../selectOption'
 
 // 组件有两个根节点（按钮 + Teleport），class / style 等属性手动绑定到按钮上
@@ -63,10 +64,10 @@ const filtered = computed(() => {
   if (!k) return props.options
   return props.options.filter(
     (o) =>
-      o.label.toLowerCase().includes(k) ||
-      (o.sub ?? '').toLowerCase().includes(k) ||
+      pinyinMatch(o.label, k) ||
+      pinyinMatch(o.sub, k) ||
       String(o.value).toLowerCase().includes(k) ||
-      (o.tags ?? []).some((t) => t.text.toLowerCase().includes(k)),
+      (o.tags ?? []).some((t) => pinyinMatch(t.text, k)),
   )
 })
 
