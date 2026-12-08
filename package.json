@@ -1,7 +1,7 @@
 {
   "name": "pilot-launcher",
   "private": true,
-  "version": "0.3.0",
+  "version": "0.4.0",
   "license": "MIT",
   "type": "module",
   "description": "PilotLauncher - 液态玻璃风格的 Minecraft 启动器（Tauri 2 + Vue 3）",

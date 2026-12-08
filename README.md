@@ -23,6 +23,8 @@ PilotLauncher 是一个用 Tauri（Rust + Vue）写的 Minecraft 启动器，界
 
 目前只支持 Windows。
 
+> **PilotLauncher 是个人独立开发的第三方启动器**，不是 Minecraft 官方产品，与 Mojang Studios、Microsoft 没有任何关联，也没有得到它们的认可或批准。启动器本身不包含 Minecraft 游戏文件，游戏文件在安装时从 Mojang 官方服务器（或你选择的 BMCLAPI 镜像）下载。
+
 ## 功能
 
 **游戏与 Java**
@@ -30,6 +32,7 @@ PilotLauncher 是一个用 Tauri（Rust + Vue）写的 Minecraft 启动器，界
 - 根据游戏版本自动下载对应的 Java（Mojang 官方运行时），也可以指定本机已有的 Java
 - 每个实例的模组、存档、配置互相独立（版本隔离）
 - 下载源可选官方或 BMCLAPI，也可以设成官方优先、失败时自动换镜像
+- 点了启动后，首页会多显示一会儿"启动中"，等游戏窗口差不多出来了再显示"运行中"（默认 8 秒，可以在设置里改，设成 0 就是立刻显示）；游戏中途崩溃会马上提示
 
 **模组加载器**
 - 支持 Forge、NeoForge、Fabric、Quilt、OptiFine
@@ -47,13 +50,17 @@ PilotLauncher 是一个用 Tauri（Rust + Vue）写的 Minecraft 启动器，界
 **账户**
 - 离线登录
 - 外置登录（authlib-injector），可以用 LittleSkin 等皮肤站账户
-- 微软正版登录（设备码流程）：账户面板里选"微软账户"，浏览器打开后输入页面上显示的代码即可登录。自己编译的版本需要配置 `msaClientId` 才能用，见下面"从源码构建"；Releases 里下载的版本是否内置取决于发布时是否配置了对应的构建变量
-- 点左下角的头像打开账户面板，能拖着转动皮肤的 3D 模型。外置登录显示皮肤站上的皮肤和披风，离线账户显示默认的 Steve 或 Alex
+- 微软正版登录：代码已经写好（走微软官方的设备码登录流程，启动器不接触你的密码），但本项目的应用 ID 目前**没有通过 Mojang 审核**，所以 Releases 里的版本这个选项是灰的，暂时用不了。自己编译时可以填自己申请并获批的 `msaClientId`，见下面"从源码构建"
+- 点左下角的头像打开账户面板，能拖着转动皮肤的 3D 模型。外置登录显示皮肤站上的皮肤（不显示第三方披风），微软账户显示官方档案里的皮肤和披风，离线账户显示启动器自己画的占位形象（不内置 Mojang 的默认皮肤）
 - 首页的账户卡片可以直接切换账户，头像用的是皮肤的头部
 
 **联机**
-- 内置[陶瓦联机](https://github.com/burningtnt/Terracotta)：房主开局域网，把邀请码发给朋友就能加入
-- 邀请码和 HMCL、PCL CE 的陶瓦联机通用
+- 启动器自己实现房间、邀请码和成员列表，网络层使用 [EasyTier](https://github.com/EasyTier/EasyTier) 官方程序（首次使用时下载，不做修改）
+- 房主创建房间后把邀请码发给朋友，朋友粘贴就能加入，不需要自己配置服务器；邀请码里已经带了服务器地址
+- 房主在游戏里“对局域网开放”后，房客的“多人游戏”列表里会直接出现这个世界
+- 成员列表显示昵称、虚拟 IP、延迟和直连 / 中继；可以管理服务器、收藏常用房间
+- 从这一版起不再使用陶瓦联机，**邀请码和 HMCL、PCL CE 不再通用**
+- 使用虚拟网卡，进入房间时需要在“用户账户控制”窗口里同意管理员权限
 
 **界面**
 - 半透明的玻璃质感界面，深色、浅色跟随系统
@@ -106,7 +113,7 @@ PilotLauncher 是一个用 Tauri（Rust + Vue）写的 Minecraft 启动器，界
 3. 进入"下载"→"游戏版本"，选一个版本安装，需要模组的话在弹窗里选好加载器
 4. 回到首页点"启动游戏"。第一次启动会自动下载 Java，稍等一会儿
 
-联机：左侧"联机"页里先安装联机组件，房主选"创建房间"，房客粘贴邀请码选"加入房间"。
+联机：左侧"联机"页里先安装联机组件 EasyTier，房主点"创建房间"并把邀请码发给朋友，房客点"加入房间"粘贴邀请码。进入房间时会弹出"用户账户控制"，点"是"（创建虚拟网卡需要管理员权限）。房主进游戏后按 Esc → 对局域网开放，房客打开"多人游戏"就能看到房主的世界。
 
 ## 常见问题
 
@@ -120,7 +127,15 @@ PilotLauncher 是一个用 Tauri（Rust + Vue）写的 Minecraft 启动器，界
 
 **联机时 Windows 弹出防火墙提示**
 
-点"允许"。陶瓦联机需要监听网络端口，不需要管理员权限，也不会安装虚拟网卡。
+点"允许"，并勾选"公用网络"。EasyTier 创建的虚拟网卡会被 Windows 当成公用网络，房主的 Java（游戏）和 PilotLauncher 需要在这个网络上接受连接，房客才能看到并进入房主的世界。启动器不会自动修改防火墙规则。
+
+**创建或加入房间失败、一直连不上**
+
+多半是服务器不可用。启动器默认带的是一个社区成员提供的公共节点，不保证随时可用。到"联机"→"服务器"里点"检测延迟"看看，连不上的话添加一个能用的 EasyTier 服务器（也可以自己搭）并启用。房客不用改，邀请码里带着房主创建房间时用的服务器。
+
+**进入房间时弹出"用户账户控制"**
+
+EasyTier 需要创建虚拟网卡，必须用管理员权限运行。点"否"就无法进入房间。启动器本身仍以普通权限运行，只有托管 EasyTier 的那个后台进程是管理员权限。
 
 **联机时有人被挤下线**
 
@@ -136,7 +151,7 @@ PilotLauncher 是一个用 Tauri（Rust + Vue）写的 Minecraft 启动器，界
 
 **数据存在哪里**
 
-默认在 `pilot-launcher.exe` 旁边的 `.minecraft` 文件夹里。启动器自己的设置、账户和下载的 Java 在 `.minecraft\PilotLauncher\`。如果程序所在文件夹没有写入权限（比如装在 `C:\Program Files`），会改用 `%APPDATA%\dev.pilotlauncher.launcher\`。
+默认在 `pilot-launcher.exe` 旁边的 `.minecraft` 文件夹里。启动器自己的设置、账户、下载的 Java 和联机组件 EasyTier 在 `.minecraft\PilotLauncher\`。如果程序所在文件夹没有写入权限（比如装在 `C:\Program Files`），会改用 `%APPDATA%\dev.pilotlauncher.launcher\`。
 
 ## 从源码构建
 
@@ -164,7 +179,7 @@ scripts\build.bat
 
 **CurseForge API Key**：复制 `config.local.example.json` 为 `config.local.json`，填入你自己的 Key（在 [CurseForge for Studios](https://console.curseforge.com/) 申请）。这个文件不会被提交到 Git。
 
-**微软正版登录**：同样在 `config.local.json` 里填 `msaClientId`。需要自己在 [Azure Portal](https://portal.azure.com) 注册一个应用拿到 Client ID（公开客户端、允许设备码流程），再到 [aka.ms/mce-reviewappid](https://aka.ms/mce-reviewappid) 提交给 Mojang 审批——没通过审批时登录会卡在"Minecraft 登录失败"这一步。这两步怎么填、怎么提交，之前对话里已经给过详细引导，这里不重复。没配置时账户面板里的"微软账户"会显示为禁用。
+**微软正版登录**：同样在 `config.local.json` 里填 `msaClientId`。需要自己在 [Azure Portal](https://portal.azure.com) 注册一个应用拿到 Client ID（公开客户端、允许设备码流程），再到 [aka.ms/mce-reviewappid](https://aka.ms/mce-reviewappid) 提交给 Mojang 审批——没通过审批时登录会卡在"Minecraft 登录失败"这一步。没配置时账户面板里的"微软账户"会显示为禁用。
 
 项目结构、下载源规则、加载器安装流程等实现细节见 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)。
 
@@ -178,7 +193,7 @@ scripts\build.bat
 
 源代码以 [MIT 许可证](LICENSE) 发布。
 
-`src/assets/icons/` 里的方块图标是用 Minecraft 原版贴图渲染的，`src/assets/skins/` 里是 Minecraft 的默认皮肤，版权都归 Mojang Studios 所有，不适用 MIT 许可。其他第三方素材、运行时下载的程序和使用的在线服务见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+`src/assets/icons/` 里的方块图标是用 Minecraft 原版贴图渲染的，版权归 Mojang Studios 所有，不适用 MIT 许可。其他第三方素材、运行时下载的程序和使用的在线服务见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 
 本项目不是 Minecraft 官方产品，未经 Mojang 或 Microsoft 批准，也与它们没有关联。
 
@@ -188,6 +203,6 @@ scripts\build.bat
 - [BMCLAPI](https://bmclapidoc.bangbang93.com/)：游戏文件、Java 和加载器的下载镜像
 - [MCIM](https://www.mcimirror.top/)：Modrinth 和 CurseForge 的镜像
 - [Modrinth](https://modrinth.com/)、[CurseForge](https://www.curseforge.com/)：社区资源
-- [Terracotta | 陶瓦联机](https://github.com/burningtnt/Terracotta) 和 [EasyTier](https://github.com/EasyTier/EasyTier)：联机功能
+- [EasyTier](https://github.com/EasyTier/EasyTier)（LGPL-3.0）：联机功能的网络层，使用未修改的官方程序
 - [authlib-injector](https://github.com/yushijinhun/authlib-injector)：外置登录
 - [Tauri](https://tauri.app/)、[Vue](https://vuejs.org/)

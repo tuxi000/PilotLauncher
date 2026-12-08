@@ -273,7 +273,7 @@ async function login(profileId?: string) {
             <div class="stage-actions">
               <span class="faint small skin-src">
                 <template v-if="skinLoading(current?.id)"><span class="spinner tiny" /> 正在获取皮肤</template>
-                <template v-else>{{ skin.custom ? '皮肤来自认证服务器' : `默认皮肤（${skin.slim ? 'Alex' : 'Steve'}）` }}</template>
+                <template v-else>{{ skin.custom ? (current?.kind === 'microsoft' ? '皮肤来自 Minecraft 官方档案' : '皮肤来自认证服务器') : '默认形象（启动器占位，非官方皮肤）' }}</template>
               </span>
               <span class="spacer" />
               <button v-if="animated && showViewer && !viewerFailed" class="btn ghost sm" title="打个招呼" @click="viewer?.wave()">挥手</button>

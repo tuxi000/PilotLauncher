@@ -1,117 +1,49 @@
 <script setup lang="ts">
-// 联机页：内置 Terracotta | 陶瓦联机。
-// 本启动器只通过陶瓦提供的本机 HTTP 接口与未经修改的官方程序交互（AGPL-3.0-or-later 例外条款），
-// 页面底部固定展示其版权与许可信息。
-import { computed, onActivated, onDeactivated, ref, watch } from 'vue'
+// 联机页：顶部导航（联机 / 服务器 / 收藏 / 设置）。
+// 房间、邀请码、成员、局域网发现由启动器实现；网络层是未修改的 EasyTier 官方程序（LGPL-3.0），页面底部署名。
+import { computed, ref, watch } from 'vue'
 import Icon from '../components/Icon.vue'
-import GlassSelect from '../components/GlassSelect.vue'
+import Segmented from '../components/Segmented.vue'
+import GlassDialog from '../components/GlassDialog.vue'
+import GlassSwitch from '../components/GlassSwitch.vue'
 import TaskCard from '../components/TaskCard.vue'
 import Avatar from '../components/Avatar.vue'
-import { api, errMsg, formatBytes, LOADER_LABEL, type TerracottaView } from '../api'
-import type { SelectOption } from '../selectOption'
-import { resolveIcon } from '../instanceIcons'
+import { api, formatBytes, type MpDownloadSource, type MpFavorite, type MpServer, type MultiplayerView } from '../api'
+import { store, currentAccount, saveSettings, taskList, toast, toastError, type MpTab } from '../store'
+import { pinyinMatchAny } from '../pinyin'
 import {
-  openAccountPanel,
-  store,
-  currentInstance,
-  currentAccount,
-  taskList,
-  launchInstance,
-  gameState,
-  openLog,
-  toast,
-  toastError,
-} from '../store'
-import {
-  DIFFICULTY_TEXT,
-  EXCEPTION_TEXT,
-  PROFILE_KIND_LABEL,
-  ROOM_STATE_LABEL,
-  isGuestPhase,
-  isHostPhase,
-  normalizeRoomCode,
-} from '../terracotta'
+  CONN_LABEL,
+  EASYTIER_LICENSE_URL,
+  EASYTIER_URL,
+  extractInviteCode,
+  memberLatency,
+  validServerUrl,
+} from '../multiplayer'
 
-const t = computed(() => store.terracotta)
-const room = computed(() => t.value?.room ?? null)
-const phase = computed(() => room.value?.state ?? 'waiting')
-const isHost = computed(() => isHostPhase(phase.value))
-const isGuest = computed(() => isGuestPhase(phase.value))
-const running = computed(() => t.value?.process === 'running')
-const starting = computed(() => t.value?.process === 'starting')
+const tabs: { value: MpTab; label: string }[] = [
+  { value: 'room', label: '联机' },
+  { value: 'servers', label: '服务器' },
+  { value: 'favorites', label: '收藏' },
+  { value: 'settings', label: '设置' },
+]
+
+const v = computed(() => store.multiplayer)
+const s = computed(() => store.settings)
+const room = computed(() => (v.value?.phase === 'running' ? v.value.room : null))
+const starting = computed(() => v.value?.phase === 'starting')
+const installed = computed(() => !!v.value?.installed)
+const servers = computed<MpServer[]>(() => s.value?.mpServers ?? [])
+const enabledServers = computed(() => servers.value.filter((x) => x.enabled))
+const favorites = computed<MpFavorite[]>(() => s.value?.mpFavorites ?? [])
 
 /** 当前正在执行的操作（避免重复点击） */
 const busy = ref<string | null>(null)
-
-const installTask = computed(() => taskList.value.find((x) => x.kind === 'terracotta') ?? null)
-const showInstallTask = computed(
-  () => !!installTask.value && (installTask.value.status === 'running' || (!t.value?.installed && installTask.value.status === 'failed')),
-)
-
-const coreBadge = computed(() => {
-  const v = t.value
-  if (!v) return { text: '正在读取…', cls: '' }
-  if (v.installing) return { text: '正在安装联机组件', cls: 'accent' }
-  if (!v.installed) return { text: '未安装联机组件', cls: '' }
-  switch (v.process) {
-    case 'running':
-      return { text: `联机组件已就绪${v.coreVersion ? ` · ${v.coreVersion}` : ''}`, cls: 'success' }
-    case 'starting':
-      return { text: '正在启动联机组件', cls: 'accent' }
-    case 'crashed':
-      return { text: '联机组件已停止', cls: 'danger' }
-    default:
-      return { text: '联机组件未启动', cls: '' }
-  }
-})
-
-// ───── 实例选择（房主启动游戏 / 房客启动游戏共用） ─────
-const instName = ref('')
-watch(
-  () => [store.instances.map((i) => i.name).join('|'), currentInstance.value?.name ?? ''] as const,
-  () => {
-    if (!store.instances.some((i) => i.name === instName.value)) {
-      instName.value = currentInstance.value?.name ?? store.instances[0]?.name ?? ''
-    }
-  },
-  { immediate: true },
-)
-const instanceOptions = computed<SelectOption<string>[]>(() =>
-  store.instances.map((i) => ({
-    value: i.name,
-    label: i.name,
-    sub: `${i.mcVersion}${i.loader ? ` · ${LOADER_LABEL[i.loader.kind] ?? i.loader.kind} ${i.loader.version}` : ' · 原版'}`,
-    icon: resolveIcon(i.icon, i.loader?.kind, i.versionType),
-  })),
-)
-const game = computed(() => gameState(instName.value))
-const gameRunning = computed(() => game.value?.state === 'running')
-const gamePreparing = computed(() => game.value?.state === 'preparing')
-
-function launchGame() {
-  if (!instName.value) {
-    store.page = 'download'
-    store.downloadTab = 'versions'
-    return
-  }
-  if (!currentAccount.value) {
-    openAccountPanel()
-    return
-  }
-  if (gameRunning.value || gamePreparing.value) {
-    openLog(instName.value)
-    return
-  }
-  launchInstance(instName.value)
-}
-
-// ───── 操作 ─────
-async function run(name: string, fn: () => Promise<TerracottaView | string | void>) {
+async function run(name: string, fn: () => Promise<MultiplayerView | string | void>) {
   if (busy.value) return
   busy.value = name
   try {
     const r = await fn()
-    if (r && typeof r === 'object') store.terracotta = r
+    if (r && typeof r === 'object') store.multiplayer = r
   } catch (e) {
     toastError(e)
   } finally {
@@ -119,45 +51,8 @@ async function run(name: string, fn: () => Promise<TerracottaView | string | voi
   }
 }
 
-const install = () => run('install', () => api.terracottaInstall())
-const startCore = () => run('start', () => api.terracottaStart())
-const restartCore = () => run('restart', () => api.terracottaRestart())
-const stopCore = () => run('stop', () => api.terracottaStop())
-const leave = () => run('leave', () => api.terracottaLeave())
-
-/** 最近一次操作的身份，异常后“再试一次”用 */
-const lastRole = ref<'host' | 'guest' | null>(null)
-function host() {
-  lastRole.value = 'host'
-  run('host', () => api.terracottaHost())
-}
-
-const code = ref('')
-const normalized = computed(() => normalizeRoomCode(code.value))
-const codeError = computed(() =>
-  code.value.trim() && !normalized.value ? '邀请码格式不正确，应为 U/XXXX-XXXX-XXXX-XXXX（可以直接粘贴整段消息）' : '',
-)
-const lastCode = ref<string | null>(null)
-function join(c: string | null = normalized.value) {
-  if (!c) return
-  const target: string = c
-  lastRole.value = 'guest'
-  lastCode.value = target
-  run('join', () => api.terracottaJoin(target))
-}
-async function pasteCode() {
-  try {
-    const text = await navigator.clipboard.readText()
-    if (text) code.value = normalizeRoomCode(text) ?? text.trim()
-  } catch {
-    toast('无法读取剪贴板，请按 Ctrl+V 粘贴', 'error')
-  }
-}
-
-function retry() {
-  if (lastRole.value === 'guest' && lastCode.value) join(lastCode.value)
-  else if (lastRole.value === 'host') host()
-  else leave()
+const openUrl = (url: string) => {
+  api.openUrl(url).catch(toastError)
 }
 
 async function copy(text: string | null | undefined, what: string) {
@@ -170,54 +65,207 @@ async function copy(text: string | null | undefined, what: string) {
   }
 }
 
-async function copyLog() {
-  try {
-    const log = await api.terracottaLog()
-    await navigator.clipboard.writeText(log)
-    toast('已复制联机组件日志（最后 400 行）', 'success')
-  } catch (e) {
-    toast(`获取日志失败：${errMsg(e)}`, 'error')
+// ───── EasyTier 安装 ─────
+const installTask = computed(() => taskList.value.find((x) => x.kind === 'easytier') ?? null)
+const showInstallTask = computed(
+  () =>
+    !!installTask.value &&
+    (installTask.value.status === 'running' || (!installed.value && installTask.value.status === 'failed')),
+)
+const install = () => run('install', () => api.mpInstall())
+
+function ready(): boolean {
+  if (!v.value || starting.value || busy.value) return false
+  if (!installed.value) {
+    toast('请先安装联机组件 EasyTier', 'error')
+    return false
   }
+  return true
 }
 
-// 房间建好后自动复制一次邀请码
-let autoCopied = ''
-watch(
-  () => (phase.value === 'host-ok' ? room.value?.room ?? '' : ''),
-  (c) => {
-    if (!c || c === autoCopied) return
-    autoCopied = c
-    navigator.clipboard
-      .writeText(c)
-      .then(() => toast('房间已开启，邀请码已复制到剪贴板', 'success'))
-      .catch(() => toast('房间已开启', 'success'))
-  },
-)
+// ───── 创建 / 加入 / 退出 ─────
+const createOpen = ref(false)
+const roomName = ref('')
+function openCreate() {
+  if (!ready()) return
+  if (!enabledServers.value.length) {
+    toast('请先在“服务器”里添加并启用至少一个服务器', 'error')
+    return
+  }
+  const nick = (s.value?.mpNickname || currentAccount.value?.name || '').trim()
+  roomName.value = (nick ? `${nick} 的房间` : '我的房间').slice(0, 32)
+  createOpen.value = true
+}
+function submitCreate() {
+  const name = roomName.value.trim()
+  if (!name) return
+  createOpen.value = false
+  run('create', () => api.mpCreateRoom(name))
+}
 
-const exceptionText = computed(() => {
-  const n = room.value?.exceptionType
-  return n === null || n === undefined ? '联机组件报告了一个异常' : (EXCEPTION_TEXT[n] ?? `联机组件报告了异常（类型 ${n}）`)
-})
-const difficulty = computed(() => DIFFICULTY_TEXT[room.value?.difficulty ?? 'UNKNOWN'] ?? DIFFICULTY_TEXT.UNKNOWN)
-const profiles = computed(() => room.value?.profiles ?? [])
-const showPlayers = computed(() => (phase.value === 'host-ok' || phase.value === 'guest-ok') && profiles.value.length > 0)
-
-// 只在联机页打开时让后端高频轮询；打开时若已安装且未启动则自动启动联机组件
-onActivated(async () => {
+const joinOpen = ref(false)
+const joinCode = ref('')
+const joinNormalized = computed(() => extractInviteCode(joinCode.value))
+function openJoin() {
+  if (!ready()) return
+  joinCode.value = ''
+  joinOpen.value = true
+}
+async function pasteJoin() {
   try {
-    const v = await api.terracottaWatch(true)
-    store.terracotta = v
-    if (v.installed && !v.installing && v.process === 'stopped') startCore()
+    const text = await navigator.clipboard.readText()
+    if (text) joinCode.value = extractInviteCode(text) ?? text.trim()
+  } catch {
+    toast('无法读取剪贴板，请按 Ctrl+V 粘贴', 'error')
+  }
+}
+function join(code: string) {
+  run('join', () => api.mpJoinRoom(code))
+}
+function submitJoin() {
+  const code = joinNormalized.value
+  if (!code) return
+  joinOpen.value = false
+  join(code)
+}
+
+const leave = () => run('leave', () => api.mpLeaveRoom())
+
+// ───── 收藏 ─────
+/** 房主：局域网世界的完整地址（虚拟 IP + 端口），识别到世界后才有 */
+const hostAddress = computed(() => (room.value?.world ? `${room.value.hostIp}:${room.value.world.port}` : null))
+
+const isFavorited = computed(() => !!room.value && favorites.value.some((f) => f.code === room.value?.inviteCode))
+function favoriteRoom() {
+  const r = room.value
+  if (!r || isFavorited.value) return
+  const f: MpFavorite = { id: crypto.randomUUID(), name: r.name, code: r.inviteCode, note: '', createdAt: Date.now() }
+  saveSettings({ mpFavorites: [...favorites.value, f] })
+  toast('已收藏这个房间', 'success')
+}
+function joinFavorite(f: MpFavorite) {
+  menu.value = null
+  if (room.value) {
+    toast('请先退出当前房间', 'error')
+    return
+  }
+  if (!ready()) return
+  store.mpTab = 'room'
+  join(f.code)
+}
+
+const favQuery = ref('')
+const favFiltered = computed(() => {
+  const q = favQuery.value.trim()
+  return q ? favorites.value.filter((f) => pinyinMatchAny([f.name, f.note], q)) : favorites.value
+})
+
+/** 当前打开的“⋮”菜单：srv:<id> / fav:<id> */
+const menu = ref<string | null>(null)
+function toggleMenu(key: string) {
+  menu.value = menu.value === key ? null : key
+}
+
+const favEdit = ref<{ id: string; name: string; note: string } | null>(null)
+function renameFav(f: MpFavorite) {
+  menu.value = null
+  favEdit.value = { id: f.id, name: f.name, note: f.note }
+}
+function saveFav() {
+  const e = favEdit.value
+  if (!e || !e.name.trim()) return
+  saveSettings({
+    mpFavorites: favorites.value.map((f) => (f.id === e.id ? { ...f, name: e.name.trim(), note: e.note.trim() } : f)),
+  })
+  favEdit.value = null
+}
+function copyFav(f: MpFavorite) {
+  menu.value = null
+  copy(f.code, '邀请码')
+}
+function deleteFav(f: MpFavorite) {
+  menu.value = null
+  saveSettings({ mpFavorites: favorites.value.filter((x) => x.id !== f.id) })
+}
+
+// ───── 服务器 ─────
+const latency = ref<Record<string, number | null>>({})
+const testing = ref(false)
+async function testServers() {
+  const list = servers.value
+  if (!list.length || testing.value) return
+  testing.value = true
+  try {
+    const r = await api.mpTestServers(list.map((x) => x.url))
+    const next: Record<string, number | null> = {}
+    list.forEach((x, i) => (next[x.id] = r[i] ?? null))
+    latency.value = next
   } catch (e) {
     toastError(e)
+  } finally {
+    testing.value = false
   }
-})
-onDeactivated(() => {
-  api.terracottaWatch(false).catch(() => {})
-})
+}
+function latencyText(srv: MpServer): string {
+  if (!(srv.id in latency.value)) return testing.value ? '检测中…' : '未检测'
+  const ms = latency.value[srv.id]
+  if (ms === null || ms === undefined) return /^(tcp|ws|wss):/.test(srv.url) ? '连接失败' : '无法检测'
+  return `${ms} ms`
+}
+function latencyClass(srv: MpServer): string {
+  const ms = latency.value[srv.id]
+  if (ms === null || ms === undefined) return srv.id in latency.value ? 'bad' : ''
+  return ms < 120 ? 'good' : ''
+}
 
-const openUrl = (url: string | undefined) => {
-  if (url) api.openUrl(url).catch(toastError)
+function toggleServer(srv: MpServer, enabled: boolean) {
+  saveSettings({ mpServers: servers.value.map((x) => (x.id === srv.id ? { ...x, enabled } : x)) })
+}
+
+const srvEdit = ref<{ id: string | null; name: string; url: string } | null>(null)
+const srvUrlValid = computed(() => !!srvEdit.value && validServerUrl(srvEdit.value.url))
+function openAddServer() {
+  srvEdit.value = { id: null, name: '', url: 'tcp://' }
+}
+function editServer(srv: MpServer) {
+  menu.value = null
+  srvEdit.value = { id: srv.id, name: srv.name, url: srv.url }
+}
+function saveServer() {
+  const e = srvEdit.value
+  if (!e || !srvUrlValid.value) return
+  const url = e.url.trim()
+  const name = e.name.trim() || url
+  if (e.id === null) {
+    saveSettings({ mpServers: [...servers.value, { id: crypto.randomUUID(), name, url, enabled: true }] })
+  } else {
+    const id = e.id
+    saveSettings({ mpServers: servers.value.map((x) => (x.id === id ? { ...x, name, url } : x)) })
+  }
+  srvEdit.value = null
+}
+function deleteServer(srv: MpServer) {
+  menu.value = null
+  saveSettings({ mpServers: servers.value.filter((x) => x.id !== srv.id) })
+}
+
+// ───── 设置 ─────
+const nick = ref('')
+watch(
+  () => s.value?.mpNickname,
+  (n) => (nick.value = n ?? ''),
+  { immediate: true },
+)
+function saveNick() {
+  const n = nick.value.trim()
+  if (n !== (s.value?.mpNickname ?? '')) saveSettings({ mpNickname: n })
+}
+const sourceOptions: { value: MpDownloadSource; label: string }[] = [
+  { value: 'github_first', label: 'GitHub 优先' },
+  { value: 'gitee_first', label: 'Gitee 优先' },
+]
+function openInstallDir() {
+  if (v.value?.installDir) api.openPath(v.value.installDir).catch(toastError)
 }
 </script>
 
@@ -225,354 +273,392 @@ const openUrl = (url: string | undefined) => {
   <section class="page">
     <header class="page-head">
       <h2>联机</h2>
-      <span class="badge" :class="coreBadge.cls">{{ coreBadge.text }}</span>
-      <span class="spacer" />
-      <template v-if="t?.installed">
-        <button v-if="t.process === 'stopped' || starting" class="btn sm" :disabled="!!busy || starting" @click="startCore">
-          <span v-if="starting || busy === 'start'" class="spinner" />
-          <Icon v-else name="play" :size="14" /> {{ starting ? '正在启动…' : '启动联机组件' }}
-        </button>
-        <button v-if="running" class="btn sm ghost" title="复制联机组件日志，用于反馈问题" @click="copyLog">
-          <Icon name="log" :size="15" /> 复制日志
-        </button>
-        <button
-          v-if="running || t.process === 'crashed'"
-          class="btn sm ghost"
-          :disabled="!!busy"
-          title="重启联机组件"
-          @click="restartCore"
-        >
-          <span v-if="busy === 'restart'" class="spinner" />
-          <Icon v-else name="refresh" :size="15" /> 重启
-        </button>
-        <button v-if="running && !t.external" class="btn sm ghost" :disabled="!!busy" title="停止联机组件" @click="stopCore">
-          <Icon name="stop" :size="14" /> 停止
-        </button>
-      </template>
+      <Segmented v-model="store.mpTab" :options="tabs" />
     </header>
 
     <div class="scroll">
-      <!-- 未安装：说明 + 安装按钮 -->
-      <div v-if="t && !t.installed" class="glass card intro" v-light>
-        <div class="intro-ico"><Icon name="network" :size="34" /></div>
-        <div class="intro-text">
-          <h3>和朋友一起玩，不需要公网 IP</h3>
-          <p class="muted">
-            联机功能使用 Terracotta | 陶瓦联机（基于 EasyTier 的 P2P 组网）。房主把自己“对局域网开放”的世界分享出去，
-            朋友输入邀请码就能加入。无需管理员权限，也不会安装虚拟网卡。首次使用需要下载联机组件。
-          </p>
-          <div class="facts">
-            <span class="badge">版本 {{ t.version }}</span>
-            <span class="badge">约 {{ formatBytes(t.packageSize) }}</span>
-            <span class="badge" title="跟随 设置 → 下载源">来源：{{ t.sources.join(' → ') }}</span>
-            <span class="badge success">SHA-512 校验</span>
-          </div>
-        </div>
-        <button class="btn primary" :disabled="t.installing || !!busy" @click="install">
-          <span v-if="t.installing || busy === 'install'" class="spinner" />
-          <Icon v-else name="download" :size="16" />
-          {{ t.installing ? '正在安装…' : '安装联机组件' }}
-        </button>
-      </div>
-      <TaskCard v-if="showInstallTask && installTask" :task="installTask" />
-
-      <template v-if="t?.installed">
-        <!-- 联机组件异常退出 -->
-        <div v-if="t.process === 'crashed'" class="glass card alert-card">
-          <Icon name="alert" :size="20" />
-          <div class="grow">
-            <div class="strong">联机组件已停止运行</div>
-            <div class="faint small pre">{{ t.error }}</div>
-          </div>
-          <button class="btn sm primary" :disabled="!!busy" @click="restartCore">
-            <span v-if="busy === 'restart'" class="spinner" /> 重启联机组件
-          </button>
-          <button class="btn sm" :disabled="!!busy || t.installing" @click="install">重新安装</button>
-        </div>
-
-        <div v-if="t.external && running" class="note glass-lite">
-          <Icon name="info" :size="15" />
-          <span>
-            正在共用其他程序（如 HMCL / PCL CE）启动的陶瓦联机{{ t.coreVersion ? ` ${t.coreVersion}` : '' }}；
-            一台电脑同时只运行一个陶瓦，退出 PilotLauncher 时不会关闭它。
-          </span>
-        </div>
-
-        <!-- 房间异常 -->
-        <div v-if="phase === 'exception'" class="glass card alert-card">
-          <Icon name="alert" :size="20" />
-          <div class="grow">
-            <div class="strong">{{ exceptionText }}</div>
-            <div class="faint small">可以再试一次；多次失败时可尝试更换网络，或换另一位玩家当房主。</div>
-          </div>
-          <button class="btn sm primary" :disabled="!!busy" @click="retry">再试一次</button>
-          <button class="btn sm" :disabled="!!busy" @click="leave">返回</button>
-        </div>
-
-        <div class="cards">
-          <!-- ───── 创建房间（房主） ───── -->
-          <div class="glass card role" :class="{ active: isHost, dim: isGuest }" v-light>
-            <div class="role-head">
-              <span class="role-ico host"><Icon name="home" :size="20" /></span>
-              <div class="grow">
-                <h3>创建房间</h3>
-                <div class="faint small">我当房主：把自己的局域网世界分享给朋友</div>
+      <!-- ───────────── 联机 ───────────── -->
+      <template v-if="store.mpTab === 'room'">
+        <template v-if="!room">
+          <div class="glass card status" v-light>
+            <span class="st-ico">
+              <span v-if="starting" class="spinner" />
+              <Icon v-else name="network" :size="22" />
+            </span>
+            <div class="grow">
+              <h3>{{ starting ? '正在进入房间…' : '当前没有在房间里' }}</h3>
+              <div class="faint small">
+                <template v-if="starting">请在弹出的“用户账户控制”窗口里点“是”（创建虚拟网卡需要管理员权限）</template>
+                <template v-else>
+                  已启用 {{ enabledServers.length }} 个服务器 ·
+                  {{ installed ? `EasyTier ${v?.version} 已安装` : 'EasyTier 尚未安装，需要先安装才能联机' }}
+                </template>
               </div>
-              <span v-if="isHost" class="badge" :class="phase === 'host-ok' ? 'success' : 'accent'">
-                {{ ROOM_STATE_LABEL[phase] ?? phase }}
-              </span>
             </div>
+            <button v-if="v && !installed" class="btn primary sm" :disabled="v.installing || !!busy" @click="install">
+              <span v-if="v.installing || busy === 'install'" class="spinner" />
+              <Icon v-else name="download" :size="15" />
+              {{ v.installing ? '正在安装…' : `安装 EasyTier（约 ${formatBytes(v.packageSize)}）` }}
+            </button>
+          </div>
+          <TaskCard v-if="showInstallTask && installTask" :task="installTask" />
 
-            <!-- 房间已开启：大号邀请码 -->
-            <template v-if="phase === 'host-ok'">
-              <div class="code-box">
-                <div class="faint small">邀请码</div>
-                <div class="code mono sel">{{ room?.room }}</div>
-                <div class="row wrap">
-                  <button class="btn primary" @click="copy(room?.room, '邀请码')">
-                    <Icon name="copy" :size="16" /> 复制邀请码
-                  </button>
-                  <button class="btn danger sm" :disabled="!!busy" @click="leave">
-                    <span v-if="busy === 'leave'" class="spinner" /> 关闭房间
-                  </button>
-                </div>
-              </div>
-              <p class="faint small hint">
-                把邀请码发给朋友，让他们在 PilotLauncher、HMCL 或 PCL CE 的联机功能里选择“加入房间 / 房客”并输入。
-                请保持游戏世界和启动器开着；退出世界或关闭房间后，邀请码立即失效。
-              </p>
-            </template>
-
-            <!-- 正在等待局域网世界 / 正在创建房间 -->
-            <template v-else-if="isHost">
-              <div class="wait">
-                <span class="spinner big" />
-                <div>
-                  <div class="strong">
-                    {{ phase === 'host-starting' ? '已找到局域网世界，正在创建房间…' : '正在等待你开放局域网世界…' }}
-                  </div>
-                  <div class="faint small">进入单人世界后按 <kbd>Esc</kbd> → 对局域网开放 → 创建局域网世界，启动器会自动检测到</div>
-                </div>
-              </div>
-              <div class="row wrap">
-                <GlassSelect
-                  v-model="instName"
-                  class="inst"
-                  :options="instanceOptions"
-                  size="sm"
-                  :min-width="280"
-                  placeholder="（还没有实例）"
-                  empty-text="还没有实例"
-                />
-                <button class="btn sm" :disabled="!instName" @click="launchGame">
-                  <span v-if="gamePreparing" class="spinner" />
-                  <Icon v-else :name="gameRunning ? 'log' : 'play'" :size="14" />
-                  {{ gameRunning ? '游戏运行中' : gamePreparing ? '正在启动…' : '启动游戏' }}
-                </button>
-                <span class="spacer" />
-                <button class="btn sm" :disabled="!!busy" @click="leave">取消</button>
-              </div>
-            </template>
-
-            <!-- 空闲：步骤 + 选择实例 -->
-            <template v-else>
-              <ol class="steps">
-                <li>选择实例并<b>启动游戏</b>，进入一个单人世界</li>
-                <li>按 <kbd>Esc</kbd> → <b>对局域网开放</b> → <b>创建局域网世界</b></li>
-                <li>点击<b>创建房间</b>，检测到局域网世界后会生成邀请码</li>
-              </ol>
-              <div class="field">
-                <label>实例</label>
-                <GlassSelect
-                  v-model="instName"
-                  :options="instanceOptions"
-                  :disabled="isGuest"
-                  placeholder="（还没有实例）"
-                  empty-text="还没有实例"
-                />
-              </div>
-              <div class="row">
-                <button class="btn" :disabled="isGuest" @click="launchGame">
-                  <span v-if="gamePreparing" class="spinner" />
-                  <Icon v-else :name="!instName ? 'download' : gameRunning ? 'log' : 'play'" :size="15" />
-                  {{ !instName ? '先去安装游戏' : gameRunning ? '游戏运行中' : gamePreparing ? '正在启动…' : '启动游戏' }}
-                </button>
-                <span class="spacer" />
-                <button class="btn primary" :disabled="isGuest || !!busy || starting" @click="host">
-                  <span v-if="busy === 'host'" class="spinner" />
-                  <Icon v-else name="network" :size="16" />
-                  创建房间
-                </button>
-              </div>
-            </template>
+          <div v-if="v?.phase === 'error' && v.error" class="glass card alert">
+            <Icon name="alert" :size="18" />
+            <div class="grow small pre sel">{{ v.error }}</div>
+            <button class="btn sm" :disabled="!!busy" @click="leave">知道了</button>
           </div>
 
-          <!-- ───── 加入房间（房客） ───── -->
-          <div class="glass card role" :class="{ active: isGuest, dim: isHost }" v-light>
-            <div class="role-head">
-              <span class="role-ico guest"><Icon name="link" :size="20" /></span>
-              <div class="grow">
-                <h3>加入房间</h3>
-                <div class="faint small">我当房客：输入房主发来的邀请码</div>
-              </div>
-              <span v-if="isGuest" class="badge" :class="phase === 'guest-ok' ? 'success' : 'accent'">
-                {{ ROOM_STATE_LABEL[phase] ?? phase }}
-              </span>
+          <div class="glass card">
+            <div class="card-head">
+              <h3 class="section-title"><Icon name="heart" /> 我的收藏</h3>
+              <span class="spacer" />
+              <button class="btn sm ghost" @click="store.mpTab = 'favorites'">
+                查看全部 <Icon name="chevron" :size="14" />
+              </button>
             </div>
+            <div v-if="!favorites.length" class="faint small">还没有收藏的房间。在房间里点“收藏这个房间”就会出现在这里。</div>
+            <div v-else class="fav-list">
+              <button
+                v-for="f in favorites.slice(0, 4)"
+                :key="f.id"
+                class="fav-row glass-lite"
+                :disabled="starting || !!busy"
+                :title="`用这个邀请码加入：${f.name}`"
+                @click="joinFavorite(f)"
+              >
+                <span class="fav-ico"><Icon name="network" :size="16" /></span>
+                <span class="grow ellipsis">
+                  <span class="strong">{{ f.name }}</span>
+                  <span v-if="f.note" class="faint small"> · {{ f.note }}</span>
+                </span>
+                <span class="faint small">加入</span>
+              </button>
+            </div>
+          </div>
+        </template>
 
-            <!-- 已加入 -->
-            <template v-if="phase === 'guest-ok'">
-              <div class="ok-box">
-                <Icon name="check" :size="22" :stroke="2.4" />
-                <div>
-                  <div class="strong">已加入房间</div>
-                  <div class="small muted">
-                    启动游戏 → <b>多人游戏</b>，局域网列表里会出现“陶瓦联机大厅”，双击进入即可（请保持启动器运行）。
-                  </div>
-                </div>
-              </div>
-              <div v-if="room?.url" class="addr">
-                <span class="faint small">备用地址（添加服务器 / 直接连接）</span>
-                <span class="mono sel">{{ room.url }}</span>
-                <button class="btn ghost sm icon" title="复制地址" @click="copy(room?.url, '服务器地址')">
-                  <Icon name="copy" :size="15" />
-                </button>
-              </div>
-              <div class="row wrap">
-                <GlassSelect
-                  v-model="instName"
-                  class="inst"
-                  :options="instanceOptions"
-                  size="sm"
-                  :min-width="280"
-                  placeholder="（还没有实例）"
-                  empty-text="还没有实例"
-                />
-                <button class="btn sm" :disabled="!instName" @click="launchGame">
-                  <span v-if="gamePreparing" class="spinner" />
-                  <Icon v-else :name="gameRunning ? 'log' : 'play'" :size="14" />
-                  {{ gameRunning ? '游戏运行中' : gamePreparing ? '正在启动…' : '启动游戏' }}
-                </button>
-                <span class="spacer" />
-                <button class="btn danger sm" :disabled="!!busy" @click="leave">
-                  <span v-if="busy === 'leave'" class="spinner" /> 退出房间
-                </button>
-              </div>
-            </template>
-
-            <!-- 连接中 -->
-            <template v-else-if="isGuest">
-              <div class="wait">
-                <span class="spinner big" />
-                <div>
-                  <div class="strong">
-                    {{ phase === 'guest-starting' ? '正在与房主建立连接…' : '正在连接房间…' }}
-                  </div>
-                  <div class="faint small mono">{{ room?.room }}</div>
-                </div>
-              </div>
-              <div v-if="phase === 'guest-starting'" class="diff">
-                <span class="badge" :class="difficulty.tone">{{ difficulty.text }}</span>
-                <span class="faint small">根据双方 NAT 类型推算，仅供参考</span>
-              </div>
-              <div class="row">
-                <span class="spacer" />
-                <button class="btn sm" :disabled="!!busy" @click="leave">取消</button>
-              </div>
-            </template>
-
-            <!-- 空闲：输入邀请码 -->
-            <template v-else>
-              <div class="field">
-                <label>邀请码</label>
+        <template v-else>
+          <!-- 房间 -->
+          <div class="glass card" v-light>
+            <div class="room-head">
+              <div class="grow">
                 <div class="row">
-                  <input
-                    v-model="code"
-                    class="input mono code-input"
-                    :class="{ invalid: !!codeError }"
-                    placeholder="U/XXXX-XXXX-XXXX-XXXX"
-                    spellcheck="false"
-                    :disabled="isHost"
-                    @keydown.enter="join()"
-                  />
-                  <button class="btn sm" :disabled="isHost" title="从剪贴板粘贴" @click="pasteCode">粘贴</button>
+                  <h3 class="ellipsis">{{ room.name }}</h3>
+                  <span class="badge" :class="room.role === 'host' ? 'accent' : 'success'">
+                    {{ room.role === 'host' ? '房主' : '房客' }}
+                  </span>
                 </div>
-                <div v-if="codeError" class="err small">{{ codeError }}</div>
-                <div v-else-if="normalized && normalized !== code.trim()" class="faint small">
-                  将使用 <span class="mono">{{ normalized }}</span>
+                <div class="faint small">
+                  昵称 {{ room.nickname }} · 虚拟 IP <span class="mono">{{ room.selfIp ?? '正在分配…' }}</span>
                 </div>
               </div>
-              <p class="faint small hint">
-                加入成功后打开游戏 → 多人游戏，房间会出现在局域网列表里。双方的游戏版本和模组需要一致。
-              </p>
-              <div class="row">
-                <span class="spacer" />
-                <button class="btn primary" :disabled="isHost || !normalized || !!busy || starting" @click="join()">
-                  <span v-if="busy === 'join'" class="spinner" />
-                  <Icon v-else name="link" :size="16" />
-                  加入
-                </button>
+              <button class="btn sm" :disabled="isFavorited" @click="favoriteRoom">
+                <Icon name="heart" :size="15" /> {{ isFavorited ? '已收藏' : '收藏这个房间' }}
+              </button>
+              <button class="btn sm danger" :disabled="!!busy" @click="leave">
+                <span v-if="busy === 'leave'" class="spinner" /> 退出房间
+              </button>
+            </div>
+            <div class="field">
+              <label>邀请码</label>
+              <div class="code-row">
+                <span class="mono code sel">{{ room.inviteCode }}</span>
+                <button class="btn sm" @click="copy(room.inviteCode, '邀请码')"><Icon name="copy" :size="15" /> 复制</button>
+              </div>
+              <span class="faint small">把邀请码发给朋友，在 PilotLauncher 的 联机 → 加入房间 里粘贴即可。</span>
+            </div>
+          </div>
+
+          <!-- 成员 -->
+          <div class="glass card">
+            <h3 class="section-title"><Icon name="users" /> 房间成员 · {{ room.members.length }}</h3>
+            <div v-if="!room.members.length" class="faint small">正在获取成员…</div>
+            <div v-else class="mlist">
+              <div v-for="mb in room.members" :key="mb.ip" class="member glass-lite">
+                <Avatar :name="mb.hostname || '?'" :seed="mb.ip" :size="30" />
+                <div class="grow">
+                  <div class="row tight">
+                    <span class="ellipsis strong">{{ mb.hostname || '未命名' }}</span>
+                    <span v-if="mb.isHost" class="badge accent">房主</span>
+                    <span v-if="mb.isSelf" class="badge">你</span>
+                  </div>
+                  <div class="faint tiny mono">{{ mb.ip }}</div>
+                </div>
+                <span class="faint small mono">{{ memberLatency(mb) }}</span>
+                <span class="badge" :class="mb.conn === 'p2p' ? 'success' : mb.conn === 'relay' ? 'warning' : ''">
+                  {{ CONN_LABEL[mb.conn] ?? mb.conn }}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <!-- 局域网世界 -->
+          <div class="glass card">
+            <h3 class="section-title"><Icon name="globe" /> 局域网世界</h3>
+            <template v-if="room.role === 'host'">
+              <template v-if="room.world">
+                <div class="world">
+                  <div class="strong">{{ room.world.motd }}</div>
+                  <div class="faint small">房客打开游戏的“多人游戏”列表就能看到这个世界，也可以手动输入下面的地址</div>
+                </div>
+                <div class="addr">
+                  <span class="faint small">房间地址</span>
+                  <span class="mono sel">{{ hostAddress }}</span>
+                  <button class="btn sm" @click="copy(hostAddress, '房间地址')"><Icon name="copy" :size="15" /> 复制</button>
+                </div>
+              </template>
+              <div v-else class="muted small">
+                在游戏里打开局域网后会自动识别：进入单人世界，按 <kbd>Esc</kbd> → 对局域网开放 → 创建局域网世界。
               </div>
             </template>
+            <template v-else>
+              <div v-if="!room.hostOnline" class="muted small">
+                暂时联系不上房主，正在重试…（刚进入房间时建立连接可能需要几十秒）
+              </div>
+              <template v-else-if="room.world">
+                <div class="world">
+                  <div class="strong">{{ room.world.motd }}</div>
+                  <div class="faint small">打开游戏 → 多人游戏，列表里会自动出现这个世界（请保持启动器运行）</div>
+                </div>
+                <div class="addr">
+                  <span class="faint small">房间地址</span>
+                  <span class="mono sel">{{ room.connectAddress }}</span>
+                  <button class="btn sm" @click="copy(room.connectAddress, '房间地址')"><Icon name="copy" :size="15" /> 复制</button>
+                </div>
+              </template>
+              <div v-else class="muted small">房主还没有在游戏里打开局域网世界。</div>
+            </template>
+            <p class="faint small tip">
+              连不上时：Windows 防火墙可能拦截了房主的 Java 或 PilotLauncher，请在弹出的防火墙提示里允许访问（包括“公用网络”）。双方的游戏版本和模组需要一致。
+            </p>
           </div>
-        </div>
+        </template>
+      </template>
 
-        <!-- 玩家列表（陶瓦只提供名称与身份，没有延迟信息） -->
-        <div v-if="showPlayers" class="glass card players">
-          <h3 class="section-title"><Icon name="users" /> 房间成员 · {{ profiles.length }}</h3>
-          <div class="plist">
-            <div v-for="p in profiles" :key="p.machineId" class="player glass-lite">
-              <Avatar :name="p.name || '?'" :seed="p.machineId" :size="30" />
-              <span class="ellipsis pname">{{ p.name || '匿名玩家' }}</span>
-              <span class="badge" :class="p.kind === 'HOST' ? 'accent' : p.kind === 'LOCAL' ? 'success' : ''">
-                {{ PROFILE_KIND_LABEL[p.kind] ?? p.kind }}
-              </span>
-              <span class="faint tiny ellipsis vendor" :title="p.vendor">{{ p.vendor }}</span>
+      <!-- ───────────── 服务器 ───────────── -->
+      <template v-else-if="store.mpTab === 'servers'">
+        <div class="toolbar">
+          <span class="muted small">创建房间时使用所有启用的服务器；房客使用邀请码里的服务器，不需要自己配置</span>
+          <span class="spacer" />
+          <button class="btn sm" :disabled="testing || !servers.length" @click="testServers">
+            <span v-if="testing" class="spinner" />
+            <Icon v-else name="refresh" :size="15" /> 检测延迟
+          </button>
+          <button class="btn sm primary" @click="openAddServer"><Icon name="plus" :size="15" /> 添加</button>
+        </div>
+        <div v-if="!servers.length" class="glass card faint small">
+          还没有服务器。点“添加”填入 EasyTier 服务器地址，例如 tcp://example.com:11010
+        </div>
+        <div v-else class="items">
+          <div v-for="srv in servers" :key="srv.id" class="srv glass-lite" :class="{ raised: menu === `srv:${srv.id}` }">
+            <div class="grow">
+              <div class="strong ellipsis">{{ srv.name }}</div>
+              <div class="faint small mono ellipsis">{{ srv.url }}</div>
+            </div>
+            <span class="small mono lat" :class="latencyClass(srv)">{{ latencyText(srv) }}</span>
+            <GlassSwitch :model-value="srv.enabled" @update:model-value="toggleServer(srv, $event)" />
+            <div class="menu-wrap">
+              <button class="btn ghost sm icon" title="更多" @click="toggleMenu(`srv:${srv.id}`)"><span class="dots">⋮</span></button>
+              <div v-if="menu === `srv:${srv.id}`" class="menu glass glass-strong">
+                <button class="mi" @click="editServer(srv)"><Icon name="edit" :size="15" /> 编辑</button>
+                <button class="mi danger" @click="deleteServer(srv)"><Icon name="trash" :size="15" /> 删除</button>
+              </div>
             </div>
           </div>
         </div>
+        <p class="faint small">公共节点由社区提供，不保证稳定，也可能随时下线；可以添加自己或朋友搭建的 EasyTier 服务器。</p>
+      </template>
 
-        <!-- 注意事项 -->
-        <div class="glass card tips">
-          <h3 class="section-title"><Icon name="info" /> 注意事项</h3>
-          <ul>
-            <li>
-              <b>不要和房间里的人用同一个游戏名。</b>离线账户的 UUID 由用户名决定，同名玩家会互相挤下线或无法进入。
-            </li>
-            <li>房主需要一直开着游戏世界和启动器；房主退出世界后房间会自动关闭。双方的游戏版本、模组需要一致。</li>
-            <li>
-              房客通过局域网列表里的“陶瓦联机大厅”进入时会跳过正版验证；如果使用外置登录（皮肤站）账户进入时提示
-              “无效的玩家档案公钥签名”，请改用离线账户再试。
-            </li>
-            <li>
-              不需要管理员权限，也不会安装虚拟网卡。第一次联机时 Windows 防火墙可能询问是否允许联机组件（EasyTier）访问网络，请选择允许。
-            </li>
-            <li>连接成功率取决于双方的网络（NAT 类型）。连不上时可以换一个网络，或换另一位玩家当房主。</li>
-            <li>一台电脑同时只运行一个陶瓦联机：HMCL / PCL CE 已经打开联机时，PilotLauncher 会直接共用它。</li>
-            <li>请遵守所在国家或地区的法律法规。联机组件是第三方开源软件，问题可到其项目主页反馈。</li>
-          </ul>
-          <div v-if="t.installDir" class="faint tiny mono sel dir">组件位置：{{ t.installDir }}</div>
+      <!-- ───────────── 收藏 ───────────── -->
+      <template v-else-if="store.mpTab === 'favorites'">
+        <div class="toolbar">
+          <div class="search">
+            <Icon name="search" :size="16" class="faint" />
+            <input v-model="favQuery" class="input" placeholder="搜索收藏的房间（支持拼音）" />
+          </div>
+        </div>
+        <div v-if="!favorites.length" class="glass card faint small">
+          还没有收藏的房间。在房间里点“收藏这个房间”就会出现在这里。
+        </div>
+        <div v-else-if="!favFiltered.length" class="empty small">没有匹配的收藏</div>
+        <div v-else class="fav-grid">
+          <div v-for="f in favFiltered" :key="f.id" class="fav-card glass-lite" :class="{ raised: menu === `fav:${f.id}` }">
+            <div class="fav-top">
+              <span class="fav-ico"><Icon name="network" :size="18" /></span>
+              <div class="grow strong ellipsis">{{ f.name }}</div>
+              <div class="menu-wrap">
+                <button class="btn ghost sm icon" title="更多" @click="toggleMenu(`fav:${f.id}`)"><span class="dots">⋮</span></button>
+                <div v-if="menu === `fav:${f.id}`" class="menu glass glass-strong">
+                  <button class="mi" @click="joinFavorite(f)"><Icon name="link" :size="15" /> 加入</button>
+                  <button class="mi" @click="renameFav(f)"><Icon name="edit" :size="15" /> 重命名</button>
+                  <button class="mi" @click="copyFav(f)"><Icon name="copy" :size="15" /> 复制邀请码</button>
+                  <button class="mi danger" @click="deleteFav(f)"><Icon name="trash" :size="15" /> 删除</button>
+                </div>
+              </div>
+            </div>
+            <div v-if="f.note" class="muted small note">{{ f.note }}</div>
+            <div class="faint tiny mono ellipsis">{{ f.code }}</div>
+          </div>
+        </div>
+      </template>
+
+      <!-- ───────────── 设置 ───────────── -->
+      <template v-else>
+        <div class="glass card group">
+          <div class="item">
+            <div class="label">
+              <div>联机昵称</div>
+              <div class="faint">房间成员列表里显示的名字，留空时使用当前账户名</div>
+            </div>
+            <input
+              v-model="nick"
+              class="input nick"
+              maxlength="32"
+              :placeholder="currentAccount?.name ?? '玩家'"
+              @blur="saveNick"
+              @keydown.enter="saveNick"
+            />
+          </div>
+          <div class="item">
+            <div class="label">
+              <div>EasyTier 组件</div>
+              <div class="faint">
+                {{ installed ? `已安装 v${v?.version}` : `未安装 · v${v?.version ?? ''}` }}
+                <span v-if="installed" class="mono"> · {{ v?.installDir }}</span>
+              </div>
+            </div>
+            <div class="row">
+              <button v-if="installed" class="btn sm" @click="openInstallDir"><Icon name="folder" :size="15" /> 打开所在文件夹</button>
+              <button class="btn sm" :disabled="!v || v.installing || !!busy || !!room || starting" @click="install">
+                <span v-if="v?.installing || busy === 'install'" class="spinner" />
+                <Icon v-else name="download" :size="15" />
+                {{ installed ? '重新安装' : '安装' }}
+              </button>
+            </div>
+          </div>
+          <TaskCard v-if="showInstallTask && installTask" :task="installTask" />
+          <div class="item">
+            <div class="label">
+              <div>下载源</div>
+              <div class="faint">下载 EasyTier 时先用哪个，失败时自动换另一个（两处文件相同，都会校验 SHA-256）</div>
+            </div>
+            <Segmented
+              v-if="s"
+              :model-value="s.mpDownloadSource"
+              :options="sourceOptions"
+              @update:model-value="saveSettings({ mpDownloadSource: $event })"
+            />
+          </div>
+          <div class="item">
+            <div class="label">
+              <div>关闭启动器时自动退出房间</div>
+              <div class="faint">关闭后，退出启动器时房间会保留，下次打开启动器继续显示这个房间</div>
+            </div>
+            <GlassSwitch
+              v-if="s"
+              :model-value="s.mpAutoLeave"
+              @update:model-value="saveSettings({ mpAutoLeave: $event })"
+            />
+          </div>
         </div>
       </template>
     </div>
 
-    <!-- 版权与许可（AGPL-3.0-or-later 例外条款要求在界面明显处标注，固定在页面底部） -->
-    <footer class="license glass glass-strong">
-      <span class="lic-ico"><Icon name="network" :size="18" /></span>
-      <div class="lic-text">
-        联机功能由 <b>Terracotta | 陶瓦联机</b> 提供，© burningtnt 及贡献者，基于 <b>EasyTier</b>，以
-        <b>AGPL-3.0-or-later</b> 许可发布；本启动器通过其 HTTP 接口与未修改的程序交互。
-      </div>
-      <div class="lic-links">
-        <button class="btn sm ghost" @click="openUrl(t?.repoUrl ?? 'https://github.com/burningtnt/Terracotta')">
-          <Icon name="external" :size="14" /> GitHub
-        </button>
-        <button class="btn sm ghost" @click="openUrl(t?.licenseUrl ?? 'https://github.com/burningtnt/Terracotta/blob/master/LICENSE')">
-          许可证
-        </button>
-        <button class="btn sm ghost" @click="openUrl(t?.easytierUrl ?? 'https://github.com/EasyTier/EasyTier')">EasyTier</button>
-      </div>
+    <div v-if="store.mpTab === 'room' && !room" class="actions">
+      <button class="btn" :disabled="starting || !!busy" @click="openJoin"><Icon name="link" :size="16" /> 加入房间</button>
+      <button class="btn primary" :disabled="starting || !!busy" @click="openCreate">
+        <span v-if="busy === 'create' || busy === 'join'" class="spinner" />
+        <Icon v-else name="plus" :size="16" /> 创建房间
+      </button>
+    </div>
+
+    <footer class="credit faint">
+      联机网络由 <a href="#" @click.prevent="openUrl(EASYTIER_URL)">EasyTier</a>（<a href="#" @click.prevent="openUrl(EASYTIER_LICENSE_URL)">LGPL-3.0</a>）提供，使用未修改的官方程序。
     </footer>
+
+    <div v-if="menu" class="click-away" @click="menu = null" />
+
+    <!-- 创建房间 -->
+    <GlassDialog :open="createOpen" title="创建房间" :width="440" @close="createOpen = false">
+      <div class="field">
+        <label>房间名</label>
+        <input v-model="roomName" class="input" maxlength="32" @keydown.enter="submitCreate" />
+        <span class="faint small">将使用 {{ enabledServers.length }} 个已启用的服务器。创建后把邀请码发给朋友。</span>
+      </div>
+      <template #footer>
+        <button class="btn" @click="createOpen = false">取消</button>
+        <button class="btn primary" :disabled="!roomName.trim()" @click="submitCreate">创建</button>
+      </template>
+    </GlassDialog>
+
+    <!-- 加入房间 -->
+    <GlassDialog :open="joinOpen" title="加入房间" :width="480" @close="joinOpen = false">
+      <div class="field">
+        <label>邀请码</label>
+        <div class="row">
+          <input
+            v-model="joinCode"
+            class="input mono"
+            placeholder="PL-…"
+            spellcheck="false"
+            @keydown.enter="submitJoin"
+          />
+          <button class="btn sm" title="从剪贴板粘贴" @click="pasteJoin">粘贴</button>
+        </div>
+        <span v-if="joinCode.trim() && !joinNormalized" class="err small">没有找到邀请码，邀请码以 PL- 开头（可以直接粘贴整段消息）</span>
+        <span v-else class="faint small">房主在房间页复制的邀请码，里面已经带了服务器地址。</span>
+      </div>
+      <template #footer>
+        <button class="btn" @click="joinOpen = false">取消</button>
+        <button class="btn primary" :disabled="!joinNormalized" @click="submitJoin">加入</button>
+      </template>
+    </GlassDialog>
+
+    <!-- 重命名收藏 -->
+    <GlassDialog :open="!!favEdit" title="重命名" :width="440" @close="favEdit = null">
+      <div v-if="favEdit" class="form">
+        <div class="field">
+          <label>名称</label>
+          <input v-model="favEdit.name" class="input" maxlength="40" @keydown.enter="saveFav" />
+        </div>
+        <div class="field">
+          <label>备注</label>
+          <input v-model="favEdit.note" class="input" maxlength="200" @keydown.enter="saveFav" />
+        </div>
+      </div>
+      <template #footer>
+        <button class="btn" @click="favEdit = null">取消</button>
+        <button class="btn primary" :disabled="!favEdit?.name.trim()" @click="saveFav">保存</button>
+      </template>
+    </GlassDialog>
+
+    <!-- 添加 / 编辑服务器 -->
+    <GlassDialog :open="!!srvEdit" :title="srvEdit?.id ? '编辑服务器' : '添加服务器'" :width="460" @close="srvEdit = null">
+      <div v-if="srvEdit" class="form">
+        <div class="field">
+          <label>名称</label>
+          <input v-model="srvEdit.name" class="input" maxlength="40" placeholder="（可选）" />
+        </div>
+        <div class="field">
+          <label>地址</label>
+          <input
+            v-model="srvEdit.url"
+            class="input mono"
+            spellcheck="false"
+            placeholder="tcp://example.com:11010"
+            @keydown.enter="saveServer"
+          />
+          <span v-if="srvEdit.url.trim() && !srvUrlValid" class="err small">
+            格式应为 协议://地址:端口，协议可以是 tcp、udp、ws、wss、quic、wg
+          </span>
+        </div>
+      </div>
+      <template #footer>
+        <button class="btn" @click="srvEdit = null">取消</button>
+        <button class="btn primary" :disabled="!srvUrlValid" @click="saveServer">保存</button>
+      </template>
+    </GlassDialog>
   </section>
 </template>
 
@@ -581,17 +667,16 @@ const openUrl = (url: string | undefined) => {
   height: 100%;
   display: flex;
   flex-direction: column;
-  padding: 22px 26px 14px;
+  padding: 22px 26px 12px;
   gap: 14px;
 }
 .page-head {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 18px;
 }
 .page-head h2 {
   font-size: 24px;
-  margin-right: 4px;
 }
 .scroll {
   flex: 1;
@@ -626,8 +711,11 @@ const openUrl = (url: string | undefined) => {
 .sel {
   user-select: text;
 }
-.wrap {
-  flex-wrap: wrap;
+.err {
+  color: var(--danger);
+}
+.tight {
+  gap: 6px;
 }
 kbd {
   display: inline-block;
@@ -639,317 +727,311 @@ kbd {
   background: color-mix(in srgb, var(--text) 9%, transparent);
   box-shadow: inset 0 -1px 0 color-mix(in srgb, var(--text) 18%, transparent);
 }
+.card {
+  --radius: 24px;
+}
 
-/* 未安装 */
-.intro {
-  --radius: 26px;
+/* 状态卡 */
+.status {
   display: flex;
   align-items: center;
-  gap: 18px;
+  gap: 14px;
 }
-.intro-ico {
-  width: 64px;
-  height: 64px;
+.status h3 {
+  font-size: 16px;
+  margin-bottom: 2px;
+}
+.st-ico,
+.fav-ico {
   flex: none;
   display: grid;
   place-items: center;
-  border-radius: 22px;
-  color: #fff;
-  background: linear-gradient(160deg, color-mix(in srgb, var(--accent) 70%, white), var(--accent));
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.6), 0 10px 22px -8px var(--accent);
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
 }
-.intro-text {
-  flex: 1;
-  min-width: 0;
+.st-ico {
+  width: 44px;
+  height: 44px;
+  border-radius: 15px;
 }
-.intro-text h3 {
-  font-size: 17px;
+.fav-ico {
+  width: 32px;
+  height: 32px;
+  border-radius: 11px;
 }
-.intro-text p {
-  margin: 6px 0 10px;
-  font-size: 13px;
-  line-height: 1.7;
-}
-.facts {
+.alert {
   display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.alert-card {
-  --radius: 20px;
-  display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 12px;
-  color: var(--text);
   box-shadow: var(--glass-shadow), inset 0 0 0 1.5px color-mix(in srgb, var(--danger) 45%, transparent);
 }
-.alert-card > .icon {
+.alert > .icon {
   color: var(--danger);
+  margin-top: 2px;
 }
-.note {
+
+/* 收藏预览 */
+.card-head {
+  display: flex;
+  align-items: center;
+  margin-bottom: 10px;
+}
+.card-head .section-title {
+  margin-bottom: 0;
+}
+.fav-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.fav-row {
   --radius: 14px;
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 9px 14px;
-  font-size: 12.5px;
-  color: var(--text-2);
+  gap: 10px;
+  padding: 8px 12px;
+  border: none;
+  cursor: pointer;
+  text-align: left;
+  color: var(--text);
+}
+.fav-row:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
 }
 
-/* 两张操作卡片 */
-.cards {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 14px;
-}
-.role {
-  --radius: 26px;
-  --blur: 20px;
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  min-height: 300px;
-  transition: opacity 0.3s ease, transform 0.5s var(--spring), box-shadow 0.3s ease;
-}
-.role.active {
-  box-shadow: var(--glass-shadow), inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 55%, transparent),
-    0 14px 34px -18px var(--accent);
-}
-.role.dim {
-  opacity: 0.55;
-}
-.role-head {
+/* 房间 */
+.room-head {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
+  margin-bottom: 14px;
 }
-.role-head h3 {
-  font-size: 16px;
+.room-head h3 {
+  font-size: 17px;
 }
-.role-ico {
-  width: 40px;
-  height: 40px;
-  flex: none;
-  display: grid;
-  place-items: center;
+.code-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 8px 8px 8px 12px;
   border-radius: 14px;
-  color: #fff;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55), 0 8px 18px -8px var(--accent);
+  background: var(--field-bg);
+  box-shadow: inset 0 0 0 1px var(--field-border);
 }
-.role-ico.host {
-  background: linear-gradient(160deg, color-mix(in srgb, var(--accent) 65%, white), var(--accent));
+.code {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  word-break: break-all;
+  max-height: 4.6em;
+  overflow: auto;
+  padding-top: 5px;
 }
-.role-ico.guest {
-  background: linear-gradient(160deg, color-mix(in srgb, var(--accent-2) 65%, white), var(--accent-2));
-}
-.steps {
-  margin: 0;
-  padding-left: 20px;
+.mlist {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  font-size: 13px;
-  line-height: 1.6;
-  color: var(--text-2);
 }
-.steps b {
-  color: var(--text);
-  font-weight: 600;
+.member {
+  --radius: 14px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
 }
-.role .row {
-  margin-top: auto;
-}
-.inst {
-  flex: 1;
-  min-width: 160px;
-  max-width: 260px;
-}
-.hint {
-  margin: 0;
-}
-
-/* 邀请码 */
-.code-box {
+.world {
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
-  gap: 10px;
-  padding: 16px 18px;
-  border-radius: 20px;
-  background: color-mix(in srgb, var(--accent) 10%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 28%, transparent);
-}
-.code {
-  font-size: 27px;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  color: var(--text);
-  word-break: break-all;
-}
-.code-box .row {
-  margin-top: 0;
-}
-.wait {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  padding: 14px 16px;
-  border-radius: 18px;
-  background: color-mix(in srgb, var(--text) 5%, transparent);
-  color: var(--accent);
-}
-.wait > div {
-  color: var(--text);
-}
-.spinner.big {
-  width: 26px;
-  height: 26px;
-  border-width: 3px;
-  flex: none;
-}
-.diff {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-.ok-box {
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
-  padding: 14px 16px;
-  border-radius: 18px;
-  color: var(--success);
-  background: color-mix(in srgb, var(--success) 12%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--success) 30%, transparent);
-}
-.ok-box > div {
-  color: var(--text);
+  gap: 2px;
+  margin-bottom: 10px;
 }
 .addr {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 8px 8px 8px 14px;
+  padding: 6px 6px 6px 12px;
   border-radius: 14px;
   background: var(--field-bg);
   box-shadow: inset 0 0 0 1px var(--field-border);
 }
 .addr .mono {
   flex: 1;
-  font-size: 14px;
   font-weight: 600;
 }
-.code-input {
-  font-size: 14px;
-  letter-spacing: 0.04em;
-}
-.code-input.invalid {
-  box-shadow: inset 0 0 0 1px var(--danger), 0 0 0 4px color-mix(in srgb, var(--danger) 16%, transparent);
-}
-.err {
-  color: var(--danger);
+.tip {
+  margin: 12px 0 0;
 }
 
-/* 玩家列表 */
-.players {
-  --radius: 24px;
+/* 列表与工具栏 */
+.toolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
 }
-.players .section-title,
-.tips .section-title {
-  margin-bottom: 12px;
+.search {
+  position: relative;
+  flex: 1;
+  max-width: 360px;
 }
-.plist {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+.search :deep(.icon) {
+  position: absolute;
+  left: 11px;
+  top: 10px;
+}
+.search .input {
+  padding-left: 34px;
+}
+.items {
+  display: flex;
+  flex-direction: column;
   gap: 8px;
 }
-.player {
-  --radius: 14px;
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  grid-template-rows: auto auto;
-  column-gap: 10px;
+.srv {
+  --radius: 18px;
+  position: relative;
+  display: flex;
   align-items: center;
-  padding: 8px 12px;
+  gap: 14px;
+  padding: 10px 10px 10px 16px;
 }
-.player :deep(.avatar),
-.player > :first-child {
-  grid-row: span 2;
+.lat {
+  width: 76px;
+  text-align: right;
+  color: var(--text-2);
 }
-.pname {
-  font-weight: 600;
+.lat.good {
+  color: color-mix(in srgb, var(--success) 70%, var(--text));
 }
-.vendor {
-  grid-column: 2 / 4;
+.lat.bad {
+  color: var(--danger);
+}
+.raised {
+  z-index: 30;
 }
 
-/* 注意事项 */
-.tips {
-  --radius: 24px;
+/* “⋮”菜单 */
+.menu-wrap {
+  position: relative;
+  flex: none;
 }
-.tips ul {
-  margin: 0;
-  padding-left: 18px;
+.dots {
+  font-size: 18px;
+  line-height: 1;
+  font-weight: 700;
+}
+.menu {
+  --radius: 16px;
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  z-index: 31;
+  min-width: 150px;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.mi {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border: none;
+  border-radius: 11px;
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+  font-size: 13px;
+  color: var(--text);
+}
+.mi:hover {
+  background: var(--glass-bg-hover);
+}
+.mi.danger {
+  color: var(--danger);
+}
+.click-away {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+}
+
+/* 收藏网格 */
+.fav-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 10px;
+}
+.fav-card {
+  --radius: 18px;
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 6px;
-  font-size: 12.5px;
-  line-height: 1.65;
-  color: var(--text-2);
+  padding: 12px 10px 12px 14px;
+  min-width: 0;
 }
-.tips b {
-  color: var(--text);
+.fav-top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
 }
-.dir {
-  margin-top: 10px;
+.note {
   word-break: break-all;
 }
 
-/* 版权与许可：固定在页面底部 */
-.license {
-  --radius: 20px;
-  --blur: 24px;
-  flex: none;
+/* 设置 */
+.group {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.item {
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 10px 12px 10px 14px;
+  gap: 18px;
+  justify-content: space-between;
 }
-.lic-ico {
-  width: 32px;
-  height: 32px;
-  flex: none;
-  display: grid;
-  place-items: center;
-  border-radius: 11px;
-  color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 14%, transparent);
-}
-.lic-text {
-  flex: 1;
+.label {
   min-width: 0;
-  font-size: 12.5px;
-  line-height: 1.6;
-  color: var(--text-2);
+  flex: 1;
 }
-.lic-text b {
-  color: var(--text);
-  font-weight: 650;
+.label > div:first-child {
+  font-weight: 600;
 }
-.lic-links {
-  display: flex;
+.label .faint {
+  font-size: 12px;
+  margin-top: 2px;
+  line-height: 1.5;
+  word-break: break-all;
+}
+.nick {
+  width: 240px;
   flex: none;
-  gap: 2px;
+}
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
 }
 
-@media (max-width: 1040px) {
-  .cards {
-    grid-template-columns: 1fr;
-  }
-  .role {
-    min-height: 0;
-  }
+/* 底部：右下角操作按钮与署名 */
+.actions {
+  flex: none;
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+}
+.credit {
+  flex: none;
+  font-size: 11.5px;
+  text-align: center;
+}
+.credit a {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 </style>

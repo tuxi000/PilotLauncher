@@ -1,6 +1,6 @@
 [package]
 name = "pilot-launcher"
-version = "0.3.0"
+version = "0.4.0"
 description = "PilotLauncher - 液态玻璃风格的 Minecraft 启动器"
 authors = ["PilotLauncher Contributors"]
 license = "MIT"
@@ -29,8 +29,9 @@ tokio = { version = "1", features = ["full"] }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "stream", "gzip", "http2", "charset"] }
 futures-util = "0.3"
 zip = { version = "2", default-features = false, features = ["deflate"] }
-# 解压联机组件（Terracotta 发行包为 tar.gz；tar 部分自己解析，gzip 用 flate2，zip / reqwest 已间接依赖它）
-flate2 = "1"
+# 联机：监听 Minecraft 局域网公告（组播 224.0.2.60:4445）需要在绑定前设置 SO_REUSEADDR，
+# 标准库做不到；Cargo.lock 里已经有 tokio / hyper 间接依赖的同一版本，不引入新的 crate
+socket2 = "0.6"
 sha1 = "0.10"
 sha2 = "0.10"
 md-5 = "0.10"
@@ -40,7 +41,17 @@ uuid = { version = "1", features = ["v4"] }
 anyhow = "1"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_SystemInformation"] }
+# 联机：UI_Shell（ShellExecuteExW + runas 提权）、Threading / JobObjects / Security（托管 EasyTier 进程）、
+# System_Registry（SHELLEXECUTEINFOW 的 hkeyClass 字段类型）
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_System_SystemInformation",
+    "Win32_UI_Shell",
+    "Win32_System_Registry",
+    "Win32_System_Threading",
+    "Win32_System_JobObjects",
+    "Win32_Security",
+] }
 # 账户令牌安全存储（Windows 凭据管理器）。v3 分支需要显式开启平台 feature，
 # 用的是经典稳定的 Entry::new / set_password / get_password / delete_credential API。
 keyring = { version = "3", default-features = false, features = ["windows-native"] }

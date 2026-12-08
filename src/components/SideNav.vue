@@ -4,7 +4,7 @@ import { computed } from 'vue'
 import Icon from './Icon.vue'
 import Avatar from './Avatar.vue'
 import { store, currentAccount, openAccountPanel, runningTaskCount, type Page } from '../store'
-import { roomSummary } from '../terracotta'
+import { roomSummary } from '../multiplayer'
 
 const items: { page: Page; icon: string; label: string }[] = [
   { page: 'home', icon: 'home', label: '首页' },
@@ -16,7 +16,7 @@ const items: { page: Page; icon: string; label: string }[] = [
 ]
 
 /** 联机房间进行中：导航项上显示一个小圆点（已连通为绿色，连接中为蓝色） */
-const room = computed(() => roomSummary(store.terracotta?.room))
+const room = computed(() => roomSummary(store.multiplayer))
 
 const ITEM = 62
 const index = computed(() => Math.max(0, items.findIndex((i) => i.page === store.page)))

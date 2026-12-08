@@ -23,6 +23,8 @@ Installing the game, setting up Java, adding a mod loader, finding mods and modp
 
 Windows only for now.
 
+> **PilotLauncher is an independent, third-party launcher made by an individual developer.** It is not an official Minecraft product and is not affiliated with, endorsed by or approved by Mojang Studios or Microsoft. The launcher does not ship any Minecraft game files; they are downloaded from Mojang's official servers (or the BMCLAPI mirror, if you choose it) when you install a version.
+
 > The launcher UI is currently in Simplified Chinese only.
 
 ## Features
@@ -32,6 +34,7 @@ Windows only for now.
 - Downloads the right Java for each game version (Mojang's official runtimes), or use a Java you already have
 - Every instance has its own mods, saves and config (version isolation)
 - Download from the official servers or the BMCLAPI mirror, or try official first and fall back to the mirror automatically
+- After you click launch, the home page keeps showing "Starting" for a while and only switches to "Running" around when the game window appears (8 seconds by default, adjustable in Settings; 0 switches immediately). A crash during that time is reported right away
 
 **Mod loaders**
 - Forge, NeoForge, Fabric, Quilt and OptiFine
@@ -49,12 +52,17 @@ Windows only for now.
 **Accounts**
 - Offline accounts
 - authlib-injector accounts (LittleSkin and other skin sites)
-- Click the avatar at the bottom left to open the account panel with a 3D model of your skin you can drag around. authlib-injector accounts show the skin and cape from the skin site; offline accounts show the default Steve or Alex
+- Click the avatar at the bottom left to open the account panel with a 3D model of your skin you can drag around. authlib-injector accounts show the skin from the skin site (third-party capes are not shown), Microsoft accounts show the skin and cape from the official profile, and offline accounts show a placeholder figure drawn by the launcher (Mojang's default skins are not bundled)
+- Microsoft sign-in: the code is in place (it uses Microsoft's official device code flow, so the launcher never sees your password), but this project's app ID has **not been approved by Mojang**, so the option is disabled in release builds for now
 - Switch accounts right from the home page; avatars use your skin's head
 
 **Multiplayer**
-- Built-in [Terracotta](https://github.com/burningtnt/Terracotta): the host opens the world to LAN and shares an invite code, friends paste it to join
-- Invite codes work across PilotLauncher, HMCL and PCL CE
+- Rooms, invite codes and the member list are handled by the launcher itself; the network layer is the official, unmodified [EasyTier](https://github.com/EasyTier/EasyTier) program (downloaded on first use)
+- The host creates a room and shares the invite code; friends paste it to join. The code already contains the server addresses, so guests don't configure anything
+- Once the host opens the world to LAN in game, it shows up in the guests' "Multiplayer" list
+- The member list shows nicknames, virtual IPs, latency and whether the connection is direct (P2P) or relayed; you can manage servers and save favorite rooms
+- Terracotta is no longer used, so **invite codes are no longer compatible with HMCL or PCL CE**
+- EasyTier uses a virtual network adapter, so joining a room asks for administrator rights through a UAC prompt
 
 **Interface**
 - Translucent glass-style interface, light and dark themes that follow the system
@@ -71,18 +79,18 @@ Windows only for now.
 - Game files and launcher data live in a `.minecraft` folder next to the program by default, so you can move the whole folder anywhere
 
 **Search**
-- Version filtering on the Download page, the instance list, instance resource management, and every dropdown (`GlassSelect`) now support pinyin search — type initials or full pinyin to find Chinese names
-- The community resource search box recognizes common Chinese nicknames for mods/modpacks (e.g. "机械动力" for Create, "光影" for Iris) and translates them into English keywords before searching
+- Version filtering on the Download page, the instance list, instance resource management and every dropdown support pinyin search: type initials or full pinyin to find Chinese names
+- The community resource search box recognizes common Chinese names for mods and modpacks (e.g. "机械动力" for Create) using a built-in table, and falls back to looking up MC百科 (mcmod.cn) for less common ones. Search results whose English title matches the table show the Chinese name, with the original title underneath
 
 **Update check**
 - A few seconds after launch, the app silently checks GitHub for the latest release and compares it with the current version; a new version only shows a notice on the Settings page, never auto-downloads — opening the release page is one click away
 - The Settings page also has a manual "Check for updates" button, and auto-check can be turned off
 
 **More**
-- A new "More" page: help links (Chinese Minecraft Wiki, etc.), downloading an arbitrary direct link into an instance's mods / resourcepacks / shaderpacks / a save / config, and a feedback entry
+- The "More" page: help links (Chinese Minecraft Wiki, etc.), downloading an arbitrary direct link into an instance's mods / resourcepacks / shaderpacks / a save / config, and a feedback entry
 
 **Splash screen**
-- A short splash animation built from the app's own icon plays once per install/data directory on first launch; it can be replayed from Settings, and is skipped entirely when the system "reduce motion" setting or the in-app "UI animation" toggle is off
+- A short splash animation plays on every launch (a cube grows in the middle and a ring spins once around it, then the main window appears). It takes a little over a second and can't be skipped; you can replay it from Settings
 
 ## Download
 
@@ -107,7 +115,7 @@ Each release has two files:
 3. Go to "Download" → "Game versions", pick a version and install it. Choose a mod loader in the dialog if you want mods
 4. Back on the home page, click the launch button. Java is downloaded on the first launch, so give it a moment
 
-Multiplayer: open the "Multiplayer" page and install the multiplayer component first. The host creates a room; guests paste the invite code and join.
+Multiplayer: open the "Multiplayer" page and install EasyTier first. The host clicks "Create room" and shares the invite code; guests click "Join room" and paste it. Windows will show a UAC prompt when you enter a room; click "Yes" (creating the virtual network adapter needs administrator rights). The host then presses Esc → Open to LAN in game, and the world appears in the guests' "Multiplayer" list.
 
 ## FAQ
 
@@ -121,7 +129,15 @@ In Settings → Download, switch the download source to BMCLAPI and the communit
 
 **Windows Firewall pops up when I play online**
 
-Click "Allow". Terracotta needs to listen on a network port. It doesn't need admin rights and doesn't install a virtual network adapter.
+Click "Allow" and include "Public networks". Windows treats EasyTier's virtual adapter as a public network, and the host's Java (the game) and PilotLauncher must accept connections on it so guests can see and join the world. The launcher does not change firewall rules by itself.
+
+**Creating or joining a room fails, or never connects**
+
+Usually the server is down. The default server is a public node run by a community member and may not always be available. Go to "Multiplayer" → "Servers", click "Check latency", and if it can't connect, add and enable a working EasyTier server (you can also host your own). Guests don't need to change anything: the invite code carries the servers the host used.
+
+**A UAC prompt appears when entering a room**
+
+EasyTier needs administrator rights to create its virtual network adapter. If you click "No", you can't enter the room. The launcher itself keeps running without admin rights; only the background process that hosts EasyTier is elevated.
 
 **Someone keeps getting kicked from the room**
 
@@ -133,7 +149,7 @@ If the game folder or your Windows username contains non-ASCII characters (such 
 
 **Where is my data stored?**
 
-In the `.minecraft` folder next to `pilot-launcher.exe`. The launcher's own settings, accounts and Java runtimes are in `.minecraft\PilotLauncher\`. If the program's folder isn't writable (for example under `C:\Program Files`), `%APPDATA%\dev.pilotlauncher.launcher\` is used instead.
+In the `.minecraft` folder next to `pilot-launcher.exe`. The launcher's own settings, accounts, Java runtimes and the EasyTier component are in `.minecraft\PilotLauncher\`. If the program's folder isn't writable (for example under `C:\Program Files`), `%APPDATA%\dev.pilotlauncher.launcher\` is used instead.
 
 ## Building from source
 
@@ -161,6 +177,8 @@ scripts\build.bat
 
 **CurseForge API key**: copy `config.local.example.json` to `config.local.json` and put your own key in it (get one from [CurseForge for Studios](https://console.curseforge.com/)). This file is ignored by Git.
 
+**Microsoft sign-in**: put `msaClientId` in the same `config.local.json`. You need to register an app in the [Azure Portal](https://portal.azure.com) to get a client ID (public client, device code flow allowed), then submit it to Mojang at [aka.ms/mce-reviewappid](https://aka.ms/mce-reviewappid). Until it's approved, sign-in fails at the "Minecraft login" step. Without it, the "Microsoft account" option in the account panel is disabled.
+
 Implementation notes (project layout, mirror rules, how mod loaders are installed and so on) are in [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) (Chinese).
 
 ## Contributing
@@ -183,6 +201,6 @@ NOT AN OFFICIAL MINECRAFT PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR 
 - [BMCLAPI](https://bmclapidoc.bangbang93.com/): mirror for game files, Java and mod loaders
 - [MCIM](https://www.mcimirror.top/): mirror for Modrinth and CurseForge
 - [Modrinth](https://modrinth.com/) and [CurseForge](https://www.curseforge.com/): community content
-- [Terracotta](https://github.com/burningtnt/Terracotta) and [EasyTier](https://github.com/EasyTier/EasyTier): multiplayer
+- [EasyTier](https://github.com/EasyTier/EasyTier) (LGPL-3.0): the network layer for multiplayer, used as the official unmodified program
 - [authlib-injector](https://github.com/yushijinhun/authlib-injector): third-party login
 - [Tauri](https://tauri.app/) and [Vue](https://vuejs.org/)

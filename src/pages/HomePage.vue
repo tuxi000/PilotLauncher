@@ -21,13 +21,13 @@ import {
   taskList,
   toast,
 } from '../store'
-import { roomSummary } from '../terracotta'
+import { roomSummary } from '../multiplayer'
 import { motionOn } from '../motion'
 
 const picker = ref(false)
 const accPicker = ref(false)
 /** 联机房间进行中时在问候语下方显示一个小胶囊，点击进入联机页 */
-const room = computed(() => roomSummary(store.terracotta?.room))
+const room = computed(() => roomSummary(store.multiplayer))
 const inst = currentInstance
 /** 没有自定义背景图：显示内置的浅 / 深色渐变背景 */
 const ambient = computed(() => !store.backgroundUrl)

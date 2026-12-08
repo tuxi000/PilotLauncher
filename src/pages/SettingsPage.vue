@@ -669,7 +669,7 @@ const componentsDetails = computed(
           </div>
           <p class="faint credit">
             设计思路参考 PCL（Plain Craft Launcher）、HMCL 与 LauncherX；下载镜像由 BMCLAPI 提供，社区资源镜像由 MCIM 提供；外置登录基于 authlib-injector。
-            联机功能由 Terracotta | 陶瓦联机（© burningtnt 及贡献者，AGPL-3.0-or-later）提供，基于 EasyTier；本启动器只通过其 HTTP 接口与未修改的程序交互。
+            联机网络由 EasyTier（LGPL-3.0）提供，启动器下载并运行未修改的官方程序。
             本项目与 Mojang / Microsoft 无关。
           </p>
           <div class="row links">
@@ -677,7 +677,6 @@ const componentsDetails = computed(
             <button class="btn sm" @click="api.openUrl('https://bmclapidoc.bangbang93.com/')"><Icon name="globe" :size="15" /> BMCLAPI</button>
             <button class="btn sm" @click="api.openUrl('https://github.com/yushijinhun/authlib-injector')"><Icon name="globe" :size="15" /> authlib-injector</button>
             <button class="btn sm" @click="api.openUrl('https://www.mcimirror.top')"><Icon name="globe" :size="15" /> MCIM</button>
-            <button class="btn sm" @click="api.openUrl('https://github.com/burningtnt/Terracotta')"><Icon name="network" :size="15" /> Terracotta | 陶瓦联机</button>
             <button class="btn sm" @click="api.openUrl('https://github.com/EasyTier/EasyTier')"><Icon name="globe" :size="15" /> EasyTier</button>
           </div>
         </div>
@@ -686,7 +685,7 @@ const componentsDetails = computed(
 
     <GlassDialog :open="confirmComponents" title="清理旧组件" :width="480" @close="confirmComponents = false">
       <p class="muted confirm-text">
-        下面这些组件目前没有实例在用，删除后如果以后需要，启动游戏或打开联机时会重新下载：
+        下面这些组件目前没有在用，删除后如果以后需要：Java 会在启动游戏时重新下载，EasyTier 可以在联机页重新安装：
       </p>
       <div class="confirm-list">
         <div v-for="(d, k) in componentsDetails" :key="`${k}-${d.label}`" class="cl-d">

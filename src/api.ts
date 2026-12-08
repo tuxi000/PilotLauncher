@@ -39,6 +39,16 @@ export interface Settings {
   checkUpdates: boolean
   /** 收到后端"运行中"事件后,界面继续展示"启动中"文案的秒数,到点才切换为"运行中"(更贴近游戏窗口实际弹出的时间)；0 表示不延迟，默认 8 */
   runningStateDelaySecs: number
+  /** 联机昵称（为空时使用当前账户名） */
+  mpNickname: string
+  /** 联机服务器（创建房间时使用所有启用的服务器） */
+  mpServers: MpServer[]
+  /** 收藏的房间 */
+  mpFavorites: MpFavorite[]
+  /** 关闭启动器时自动退出房间（默认开启） */
+  mpAutoLeave: boolean
+  /** EasyTier 下载源 */
+  mpDownloadSource: MpDownloadSource
 }
 
 export interface SystemInfo {
@@ -544,62 +554,73 @@ export function versionLoaders(kind: ResourceKind, inst: InstanceView | null | u
 }
 
 
-// ───── 联机（Terracotta | 陶瓦联机） ─────
+// ───── 联机（EasyTier） ─────
 
-/** Terracotta 的状态机（GET /state 的 state 字段） */
-export type RoomPhase =
-  | 'waiting'
-  | 'host-scanning'
-  | 'host-starting'
-  | 'host-ok'
-  | 'guest-connecting'
-  | 'guest-starting'
-  | 'guest-ok'
-  | 'exception'
+export type MpDownloadSource = 'github_first' | 'gitee_first'
 
-export interface TerracottaProfile {
-  machineId: string
+export interface MpServer {
+  id: string
   name: string
-  vendor: string
-  /** HOST（房主）/ LOCAL（本机）/ GUEST（其他房客） */
-  kind: 'HOST' | 'LOCAL' | 'GUEST' | string
+  /** 例如 tcp://example.com:11010 */
+  url: string
+  enabled: boolean
 }
 
-export interface TerracottaRoom {
-  state: RoomPhase | string
-  index: number
-  /** 邀请码 U/XXXX-XXXX-XXXX-XXXX */
-  room: string | null
-  /** 房客的直连地址（guest-ok） */
-  url: string | null
-  /** NAT 连接难度（guest-starting）：UNKNOWN / EASIEST / SIMPLE / MEDIUM / TOUGH */
-  difficulty: string | null
-  /** 异常类型（exception）：0~5 */
-  exceptionType: number | null
-  profiles: TerracottaProfile[]
+export interface MpFavorite {
+  id: string
+  name: string
+  /** 邀请码 PL-… */
+  code: string
+  note: string
+  createdAt: number
 }
 
-export interface TerracottaView {
+export interface MpMember {
+  hostname: string
+  ip: string
+  latencyMs: number | null
+  /** local（本机）/ p2p（直连）/ relay（中继） */
+  conn: 'local' | 'p2p' | 'relay' | string
+  isHost: boolean
+  isSelf: boolean
+}
+
+export interface MpWorld {
+  motd: string
+  port: number
+}
+
+export interface MpRoom {
+  role: 'host' | 'guest'
+  name: string
+  inviteCode: string
+  nickname: string
+  selfIp: string | null
+  hostIp: string
+  members: MpMember[]
+  /** 房主：本机识别到的局域网世界；房客：房主告知的局域网世界 */
+  world: MpWorld | null
+  /** 房客：能否连上房主 */
+  hostOnline: boolean
+  /** 房客：可手动输入的地址 */
+  connectAddress: string | null
+  /** 房客：本机转发端口 */
+  localPort: number | null
+  startedAt: number
+}
+
+export interface MultiplayerView {
   installed: boolean
   installing: boolean
-  /** 固定使用的陶瓦版本 */
   version: string
   packageSize: number
-  /** 按下载源设置排列的下载通道 */
   sources: string[]
   installDir: string
-  process: 'stopped' | 'starting' | 'running' | 'crashed'
+  phase: 'idle' | 'starting' | 'running' | 'error'
   error: string | null
-  /** 复用其他程序（HMCL / PCL CE）启动的陶瓦，退出时不关闭 */
-  external: boolean
-  port: number | null
-  coreVersion: string | null
-  easytierVersion: string | null
-  room: TerracottaRoom | null
+  room: MpRoom | null
   repoUrl: string
   licenseUrl: string
-  easytierUrl: string
-  docsUrl: string
 }
 
 export const EVENTS = {
@@ -607,7 +628,7 @@ export const EVENTS = {
   gameState: 'game-state',
   gameLog: 'game-log',
   missing: 'modpack-missing',
-  terracotta: 'terracotta-state',
+  multiplayer: 'multiplayer-state',
   msaLogin: 'msa-login',
   updateAvailable: 'update-available',
   customDownloadWarning: 'custom-download-warning',
@@ -706,17 +727,13 @@ export const api = {
   revealResource: (name: string, kind: LocalKind, file: string) =>
     invoke<void>('reveal_instance_resource', { name, kind, file }),
 
-  // 联机（Terracotta | 陶瓦联机）
-  terracottaStatus: () => invoke<TerracottaView>('terracotta_status'),
-  terracottaWatch: (watching: boolean) => invoke<TerracottaView>('terracotta_watch', { watching }),
-  terracottaInstall: () => invoke<string>('terracotta_install'),
-  terracottaStart: () => invoke<TerracottaView>('terracotta_start'),
-  terracottaStop: () => invoke<TerracottaView>('terracotta_stop'),
-  terracottaRestart: () => invoke<TerracottaView>('terracotta_restart'),
-  terracottaHost: () => invoke<TerracottaView>('terracotta_host'),
-  terracottaJoin: (code: string) => invoke<TerracottaView>('terracotta_join', { code }),
-  terracottaLeave: () => invoke<TerracottaView>('terracotta_leave'),
-  terracottaLog: () => invoke<string>('terracotta_log'),
+  // 联机（EasyTier）
+  mpStatus: () => invoke<MultiplayerView>('mp_status'),
+  mpInstall: () => invoke<string>('mp_install'),
+  mpCreateRoom: (name: string) => invoke<MultiplayerView>('mp_create_room', { name }),
+  mpJoinRoom: (code: string) => invoke<MultiplayerView>('mp_join_room', { code }),
+  mpLeaveRoom: () => invoke<MultiplayerView>('mp_leave_room'),
+  mpTestServers: (urls: string[]) => invoke<(number | null)[]>('mp_test_servers', { urls }),
 
   openPath: (path: string) => invoke<void>('open_path', { path }),
   openUrl: (url: string) => invoke<void>('open_url', { url }),

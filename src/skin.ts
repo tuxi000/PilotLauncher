@@ -1,30 +1,48 @@
-// 皮肤：默认皮肤规则、外置登录皮肤缓存、头像（皮肤的头部 + 帽子层）
+// 皮肤：默认占位形象、外置/微软账户皮肤缓存、头像（皮肤的头部 + 帽子层）
 import { reactive } from 'vue'
-import steveUrl from './assets/skins/steve.png'
-import alexUrl from './assets/skins/alex.png'
 import { api, type AccountView, type SkinView } from './api'
 
 /**
- * 默认皮肤（离线账户、没有设置皮肤的外置账户）按 Java 版 1.19.2 及以前的规则选择：
- * UUID.hashCode() 为奇数显示 Alex（纤细手臂），偶数显示 Steve。
- * Java 的 UUID.hashCode() = (int)(hilo >> 32) ^ (int)hilo，其中 hilo = 高 64 位 ^ 低 64 位，
- * 等价于把 32 位十六进制 UUID 切成 4 段 32 位整数后全部异或。
- * （1.19.3 起游戏改成 9 种默认皮肤，这里沿用经典的两种，和多数启动器、皮肤站一致。）
+ * 默认占位形象（离线账户、没有设置皮肤的外置账户）。
+ *
+ * 不再内置 Minecraft 的 Steve / Alex 默认皮肤贴图——那是 Mojang 的素材，启动器不能自己打包分发。
+ * 这里改成运行时用 canvas 画一张启动器自己的 64×64 占位贴图：按标准皮肤 UV 布局给头、身体、
+ * 手臂、腿各填一块纯色（配色取启动器图标的蓝色系），脸上画两个像素眼睛；第二层（帽子、外套等）
+ * 区域保持透明。头像和 3D 预览都用这一张图，不需要网络，也不涉及任何第三方素材。
  */
-export function isSlimByUuid(uuid: string): boolean {
-  const hex = uuid.replace(/-/g, '')
-  if (!/^[0-9a-fA-F]{32}$/.test(hex)) return false
-  let h = 0
-  for (let i = 0; i < 32; i += 8) h ^= parseInt(hex.slice(i, i + 8), 16) | 0
-  return (h & 1) === 1
+let placeholderUrl: string | null = null
+function placeholderSkin(): string {
+  if (placeholderUrl) return placeholderUrl
+  const cv = document.createElement('canvas')
+  cv.width = 64
+  cv.height = 64
+  const g = cv.getContext('2d')
+  if (g) {
+    const fill = (color: string, x: number, y: number, w: number, h: number) => {
+      g.fillStyle = color
+      g.fillRect(x, y, w, h)
+    }
+    fill('#e8ecf8', 0, 0, 32, 16) // 头（六个面）
+    fill('#3d4f9e', 0, 16, 16, 16) // 右腿
+    fill('#5a7bf2', 16, 16, 24, 16) // 身体
+    fill('#7b95f5', 40, 16, 16, 16) // 右臂
+    fill('#3d4f9e', 16, 48, 16, 16) // 左腿
+    fill('#7b95f5', 32, 48, 16, 16) // 左臂
+    // 正脸在 (8,8)-(16,16)，画两只眼睛
+    fill('#2a3352', 9, 12, 2, 1)
+    fill('#2a3352', 13, 12, 2, 1)
+  }
+  placeholderUrl = cv.toDataURL('image/png')
+  return placeholderUrl
 }
 
 export interface ResolvedSkin {
-  /** 皮肤贴图地址（data URL 或打包进程序的默认皮肤） */
+  /** 皮肤贴图地址（data URL；没有自定义皮肤时是启动器自己画的占位贴图） */
   url: string
   slim: boolean
+  /** 只有微软账户的官方披风会显示；外置登录（第三方皮肤站）的披风不显示 */
   cape: string | null
-  /** 是否为账户自己的皮肤（false 表示默认皮肤） */
+  /** 是否为账户自己的皮肤（false 表示占位形象） */
   custom: boolean
 }
 
@@ -33,17 +51,18 @@ const state = reactive({
   loading: {} as Record<string, boolean>,
 })
 
-export function defaultSkin(uuid: string | null | undefined): ResolvedSkin {
-  const slim = !!uuid && isSlimByUuid(uuid)
-  return { url: slim ? alexUrl : steveUrl, slim, cape: null, custom: false }
+export function defaultSkin(): ResolvedSkin {
+  return { url: placeholderSkin(), slim: false, cape: null, custom: false }
 }
 
-/** 账户当前应显示的皮肤（外置皮肤还没取到时先显示默认皮肤） */
+/** 账户当前应显示的皮肤（外置皮肤还没取到时先显示占位形象） */
 export function resolveSkin(acc: AccountView | null | undefined): ResolvedSkin {
-  if (!acc) return defaultSkin(null)
+  if (!acc) return defaultSkin()
   const s = state.skins[acc.id]
-  if (s?.skin) return { url: s.skin, slim: s.slim, cape: s.cape, custom: true }
-  return defaultSkin(acc.uuid)
+  // 后端已经不会返回第三方披风，这里再按账户类型兜一层：只有微软账户显示披风
+  const cape = acc.kind === 'microsoft' ? (s?.cape ?? null) : null
+  if (s?.skin) return { url: s.skin, slim: s.slim, cape, custom: true }
+  return defaultSkin()
 }
 
 export function skinLoading(id: string | null | undefined): boolean {

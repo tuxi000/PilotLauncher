@@ -27,11 +27,11 @@ use crate::launch;
 use crate::mcmod_search;
 use crate::minecraft::manifest::{get_manifest, VersionManifest};
 use crate::modloader::{self, LoaderKind, LoaderSpec, LoaderVersion};
+use crate::multiplayer::{self, MultiplayerView};
 use crate::settings::Settings;
 use crate::state::Core;
 use crate::system;
 use crate::tasks::{TaskHandle, TaskSnapshot};
-use crate::terracotta::{self, TerracottaView};
 use crate::update_check::{self, UpdateInfo};
 use crate::util::{now_ms, CmdResult, IntoCmd};
 
@@ -78,6 +78,13 @@ pub async fn save_settings(core: AppState<'_>, settings: Settings) -> CmdResult<
         if let Some(dir) = &saved.game_dir {
             std::fs::create_dir_all(dir).map_err(|e| format!("无法创建游戏目录：{e}"))?;
         }
+    }
+    if old.mp_auto_leave != saved.mp_auto_leave {
+        multiplayer::sync_keep_flag(&core);
+    }
+    if old.mp_download_source != saved.mp_download_source {
+        // 联机页显示的下载源顺序跟着变
+        core.multiplayer.emit(&core);
     }
     Ok(saved)
 }
@@ -862,79 +869,50 @@ pub async fn reveal_instance_resource(
     community::local::reveal(&core, &name, kind, &file).cmd()
 }
 
-// ───────────────────────── 联机（Terracotta | 陶瓦联机） ─────────────────────────
+// ───────────────────────── 联机（EasyTier） ─────────────────────────
 //
-// 所有操作都通过 Terracotta 的本机 HTTP 接口完成；状态变化另外通过 `terracotta-state` 事件推送。
+// 房间、邀请码、成员、局域网发现由启动器实现，网络层是以管理员身份运行的未修改 EasyTier 官方程序；
+// 状态变化另外通过 `multiplayer-state` 事件推送。
 
 #[tauri::command]
-pub async fn terracotta_status(core: AppState<'_>) -> CmdResult<TerracottaView> {
-    Ok(core.terracotta.view(&core))
+pub async fn mp_status(core: AppState<'_>) -> CmdResult<MultiplayerView> {
+    Ok(core.multiplayer.view(&core))
 }
 
-/// 联机页打开 / 关闭（只在联机页打开或房间进行中时轮询）
+/// 下载并安装 EasyTier，返回任务 id
 #[tauri::command]
-pub async fn terracotta_watch(core: AppState<'_>, watching: bool) -> CmdResult<TerracottaView> {
+pub async fn mp_install(core: AppState<'_>) -> CmdResult<String> {
+    multiplayer::easytier::start_install(core.inner()).cmd()
+}
+
+/// 房主：创建房间（会弹出 UAC）
+#[tauri::command]
+pub async fn mp_create_room(core: AppState<'_>, name: String) -> CmdResult<MultiplayerView> {
     let core = core.inner().clone();
-    terracotta::watch(&core, watching).await;
-    Ok(core.terracotta.view(&core))
+    multiplayer::create_room(&core, &name).await.cmd()?;
+    Ok(core.multiplayer.view(&core))
 }
 
-/// 下载并安装联机组件，返回任务 id
+/// 房客：用邀请码加入（会弹出 UAC）
 #[tauri::command]
-pub async fn terracotta_install(core: AppState<'_>) -> CmdResult<String> {
-    terracotta::install::start_install(core.inner()).cmd()
-}
-
-#[tauri::command]
-pub async fn terracotta_start(core: AppState<'_>) -> CmdResult<TerracottaView> {
+pub async fn mp_join_room(core: AppState<'_>, code: String) -> CmdResult<MultiplayerView> {
     let core = core.inner().clone();
-    terracotta::start(&core).await.cmd()?;
-    Ok(core.terracotta.view(&core))
+    multiplayer::join_room(&core, &code).await.cmd()?;
+    Ok(core.multiplayer.view(&core))
 }
 
+/// 退出房间（也用于清除错误提示）
 #[tauri::command]
-pub async fn terracotta_stop(core: AppState<'_>) -> CmdResult<TerracottaView> {
+pub async fn mp_leave_room(core: AppState<'_>) -> CmdResult<MultiplayerView> {
     let core = core.inner().clone();
-    terracotta::stop(&core).await.cmd()?;
-    Ok(core.terracotta.view(&core))
+    multiplayer::leave(&core).await.cmd()?;
+    Ok(core.multiplayer.view(&core))
 }
 
+/// 检测服务器延迟（TCP 连接耗时，毫秒；无法检测时为 null）
 #[tauri::command]
-pub async fn terracotta_restart(core: AppState<'_>) -> CmdResult<TerracottaView> {
-    let core = core.inner().clone();
-    terracotta::restart(&core).await.cmd()?;
-    Ok(core.terracotta.view(&core))
-}
-
-/// 作为房主：扫描本机局域网世界，扫描到后自动创建房间并生成邀请码
-#[tauri::command]
-pub async fn terracotta_host(core: AppState<'_>) -> CmdResult<TerracottaView> {
-    let core = core.inner().clone();
-    terracotta::host(&core).await.cmd()?;
-    Ok(core.terracotta.view(&core))
-}
-
-/// 作为房客：用邀请码加入房间
-#[tauri::command]
-pub async fn terracotta_join(core: AppState<'_>, code: String) -> CmdResult<TerracottaView> {
-    let core = core.inner().clone();
-    terracotta::join(&core, &code).await.cmd()?;
-    Ok(core.terracotta.view(&core))
-}
-
-/// 退出房间 / 关闭房间 / 清除异常
-#[tauri::command]
-pub async fn terracotta_leave(core: AppState<'_>) -> CmdResult<TerracottaView> {
-    let core = core.inner().clone();
-    terracotta::leave(&core).await.cmd()?;
-    Ok(core.terracotta.view(&core))
-}
-
-/// 联机组件日志（最后 400 行，用于反馈问题）
-#[tauri::command]
-pub async fn terracotta_log(core: AppState<'_>) -> CmdResult<String> {
-    let core = core.inner().clone();
-    terracotta::log_tail(&core).await.cmd()
+pub async fn mp_test_servers(urls: Vec<String>) -> CmdResult<Vec<Option<u32>>> {
+    Ok(multiplayer::test_servers(urls).await)
 }
 
 // ──────────────────────────────── 更新检查 ────────────────────────────────

@@ -18,7 +18,7 @@ import {
   type Settings,
   type SystemInfo,
   type TaskSnapshot,
-  type TerracottaView,
+  type MultiplayerView,
 } from './api'
 import { applyEffect, applyPalette, applyRefraction, applyTheme } from './theme'
 import { applyMotion, recentPointer } from './motion'
@@ -26,6 +26,8 @@ import { loadSkins } from './skin'
 
 export type Page = 'home' | 'download' | 'instances' | 'multiplayer' | 'settings' | 'more'
 export type DownloadTab = 'versions' | 'tasks' | ResourceKind
+/** 联机页顶部导航：联机 / 服务器 / 收藏 / 设置 */
+export type MpTab = 'room' | 'servers' | 'favorites' | 'settings'
 
 /** 本地导入请求：文件路径 + 期望的类型（拖放或文件选择） */
 export interface ImportRequest {
@@ -47,6 +49,8 @@ export const store = reactive({
   ready: false,
   page: 'home' as Page,
   downloadTab: 'versions' as DownloadTab,
+  /** 联机页当前子页（切走再回来保持） */
+  mpTab: 'room' as MpTab,
   /** 社区资源安装的目标实例（为空时使用当前实例） */
   communityTarget: null as string | null,
   /** 打开资源管理面板的实例 */
@@ -74,8 +78,8 @@ export const store = reactive({
   updateInfo: null as UpdateInfo | null,
   /** 自定义背景图的 data URL；为空时显示内置的 AmbientBackground（配色见 settings.backgroundPalette） */
   backgroundUrl: null as string | null,
-  /** 联机组件（Terracotta | 陶瓦联机）的状态，由 terracotta-state 事件更新 */
-  terracotta: null as TerracottaView | null,
+  /** 联机（EasyTier）的状态，由 multiplayer-state 事件更新 */
+  multiplayer: null as MultiplayerView | null,
   /** 每次自增一次,App.vue watch 到变化后重新挂载一次 SplashScreen(“预览开场动画”用) */
   splashPreviewSeq: 0,
 })
@@ -126,9 +130,9 @@ export async function refreshInstances() {
   }
 }
 
-export async function refreshTerracotta() {
+export async function refreshMultiplayer() {
   try {
-    store.terracotta = await api.terracottaStatus()
+    store.multiplayer = await api.mpStatus()
   } catch (e) {
     console.warn('获取联机状态失败', e)
   }
@@ -376,15 +380,15 @@ export async function init() {
         refreshInstances()
         resourceVersion.value++
       }
-      if (e.payload.kind === 'terracotta') {
-        if (e.payload.status === 'success') toast('联机组件安装完成', 'success')
-        refreshTerracotta()
+      if (e.payload.kind === 'easytier') {
+        if (e.payload.status === 'success') toast('联机组件 EasyTier 安装完成', 'success')
+        refreshMultiplayer()
       }
     }
   })
 
-  await listen<TerracottaView>(EVENTS.terracotta, (e) => {
-    store.terracotta = e.payload
+  await listen<MultiplayerView>(EVENTS.multiplayer, (e) => {
+    store.multiplayer = e.payload
   })
 
   await listen<GameStateEvent>(EVENTS.gameState, (e) => {
@@ -490,7 +494,7 @@ export async function init() {
       refreshInstances(),
       refreshAccounts(),
       applyBackground(settings.backgroundImage),
-      refreshTerracotta(),
+      refreshMultiplayer(),
     ])
   } catch (e) {
     toastError(e)

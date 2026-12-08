@@ -32,6 +32,52 @@ pub enum CommunitySource {
     Official,
 }
 
+/// EasyTier 安装包的下载源（两处文件逐字节相同，失败时自动换另一个）
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum MpDownloadSource {
+    /// GitHub Releases 优先，失败换 Gitee
+    #[default]
+    GithubFirst,
+    /// Gitee（EasyTier 在 Gitee 上的仓库）优先，失败换 GitHub
+    GiteeFirst,
+}
+
+/// 联机服务器（EasyTier 的 peer 节点）
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct MpServer {
+    pub id: String,
+    pub name: String,
+    /// 例如 tcp://example.com:11010
+    pub url: String,
+    pub enabled: bool,
+}
+
+/// 收藏的房间
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct MpFavorite {
+    pub id: String,
+    pub name: String,
+    /// 邀请码 PL-…
+    pub code: String,
+    pub note: String,
+    pub created_at: u64,
+}
+
+/// 默认的联机服务器。
+/// EasyTier 官方的 public.easytier.top 已无法解析（2026-12 查询为 NXDOMAIN，官方 GUI 也已不再预置公共服务器），
+/// 这里预置的是 EasyTier 官方讨论区（GitHub Discussions #1848）里社区成员公开分享的节点，由社区提供、不保证稳定。
+pub fn default_mp_servers() -> Vec<MpServer> {
+    vec![MpServer {
+        id: "community-et-hk".into(),
+        name: "社区公共节点（香港）".into(),
+        url: "tcp://et-hk.clickor.click:11010".into(),
+        enabled: true,
+    }]
+}
+
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum MemoryMode {
@@ -92,6 +138,18 @@ pub struct Settings {
     /// （纯前端 UI 展示行为，不影响后端启动逻辑本身；0 = 不延迟，立刻显示运行中）
     #[serde(default = "default_running_state_delay_secs")]
     pub running_state_delay_secs: u32,
+    /// 联机昵称（为空时使用当前账户名）
+    pub mp_nickname: String,
+    /// 联机服务器列表（创建房间时使用所有启用的服务器）
+    #[serde(default = "default_mp_servers")]
+    pub mp_servers: Vec<MpServer>,
+    /// 收藏的房间
+    pub mp_favorites: Vec<MpFavorite>,
+    /// 关闭启动器时自动退出房间（默认开启）
+    #[serde(default = "default_true")]
+    pub mp_auto_leave: bool,
+    /// EasyTier 下载源
+    pub mp_download_source: MpDownloadSource,
 }
 
 /// 背景配色的合法取值
@@ -136,6 +194,11 @@ impl Default for Settings {
             launcher_visibility: "keep".into(),
             check_updates: true,
             running_state_delay_secs: default_running_state_delay_secs(),
+            mp_nickname: String::new(),
+            mp_servers: default_mp_servers(),
+            mp_favorites: Vec::new(),
+            mp_auto_leave: true,
+            mp_download_source: MpDownloadSource::GithubFirst,
         }
     }
 }
@@ -170,6 +233,30 @@ impl Settings {
         }
         // 延迟秒数做一个合理上限保护（避免被设成天文数字导致界面看起来“卡死”）；下限 0 由 u32 天然保证
         self.running_state_delay_secs = self.running_state_delay_secs.min(600);
+        // 联机：昵称最长 32 个字；服务器与收藏去掉空地址、补全 id
+        self.mp_nickname = self.mp_nickname.trim().chars().filter(|c| !c.is_control()).take(32).collect();
+        self.mp_servers.retain(|s| !s.url.trim().is_empty());
+        self.mp_servers.truncate(32);
+        for s in &mut self.mp_servers {
+            s.url = s.url.trim().to_string();
+            s.name = s.name.trim().chars().take(40).collect();
+            if s.name.is_empty() {
+                s.name = s.url.clone();
+            }
+            if s.id.trim().is_empty() {
+                s.id = uuid::Uuid::new_v4().simple().to_string();
+            }
+        }
+        self.mp_favorites.retain(|f| !f.code.trim().is_empty());
+        self.mp_favorites.truncate(200);
+        for f in &mut self.mp_favorites {
+            f.code = f.code.trim().to_string();
+            f.name = f.name.trim().chars().take(40).collect();
+            f.note = f.note.trim().chars().take(200).collect();
+            if f.id.trim().is_empty() {
+                f.id = uuid::Uuid::new_v4().simple().to_string();
+            }
+        }
         for opt in [&mut self.java_path, &mut self.game_dir, &mut self.background_image] {
             if opt.as_deref().map(|s| s.trim().is_empty()).unwrap_or(false) {
                 *opt = None;

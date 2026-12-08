@@ -4,7 +4,7 @@
 
 ## 技术栈
 
-- 后端：Rust + Tauri 2（tokio、reqwest + rustls、serde、zip、flate2）
+- 后端：Rust + Tauri 2（tokio、reqwest + rustls、serde、zip、socket2、windows-sys）
 - 前端：Vue 3 + TypeScript + Vite，3D 皮肤预览用 skinview3d（three.js）
 - 平台：Windows x64，界面由 WebView2 渲染
 
@@ -54,13 +54,13 @@ CurseForge Key 来自仓库 Secret `CURSEFORGE_API_KEY`，构建时通过环境�
 │  ├─ store.ts              全局状态、事件监听
 │  ├─ theme.ts              主题、窗口材质、背景配色
 │  ├─ motion.ts             界面动画开关、最近一次点击的位置（弹窗从这里弹出）
-│  ├─ skin.ts               默认皮肤规则、外置皮肤缓存、皮肤头像
+│  ├─ skin.ts               默认占位形象（运行时用 canvas 绘制）、皮肤缓存、皮肤头像
 │  ├─ instanceIcons.ts      图标与自动图标规则
 │  ├─ aprilFools.ts         愚人节版本识别（与后端一致）
 │  ├─ loaderVersions.ts     加载器版本列表的缓存与预取
-│  ├─ terracotta.ts         联机状态文案、邀请码校验
+│  ├─ multiplayer.ts        联机状态文案、邀请码提取
 │  ├─ glass/refract.ts      液态玻璃的折射与高光指令
-│  ├─ assets/               图标、默认皮肤贴图
+│  ├─ assets/               图标
 │  ├─ styles/               全局样式和玻璃组件样式
 │  ├─ components/           通用组件（GlassSelect、GlassDialog、AccountPanel、SkinViewer3D 等）
 │  └─ pages/                首页、下载、实例、联机、设置
@@ -78,7 +78,7 @@ CurseForge Key 来自仓库 Secret `CURSEFORGE_API_KEY`，构建时通过环境�
    ├─ modloader/            Fabric / Quilt、Forge / NeoForge、OptiFine、版本列表缓存
    ├─ community/            Modrinth、CurseForge、MCIM、整合包、地图、实例内资源
    ├─ mcmod_search.rs       MC 百科中文模组名联网查询（modAliases.ts 静态表查不到时的兜底）
-   └─ terracotta/           陶瓦联机：安装、进程管理、HTTP 接口
+   └─ multiplayer/          联机：EasyTier 安装、提权托管、邀请码、成员、局域网发现
 ```
 
 ## 目录布局
@@ -94,7 +94,7 @@ CurseForge Key 来自仓库 Secret `CURSEFORGE_API_KEY`，构建时通过环境�
    │  ├─ accounts.json
    │  ├─ runtime\<component>\  Java 运行时
    │  ├─ authlib\              authlib-injector
-   │  ├─ terracotta\<版本>\    陶瓦联机程序
+   │  ├─ easytier\<版本>\      EasyTier 官方程序；easytier\run\ 是启动参数、日志和会话记录
    │  └─ cache\                版本清单、加载器版本列表等缓存；skins\ 是外置账户的皮肤
    ├─ versions\<实例名>\       实例目录，也是启动时的 --gameDir
    ├─ libraries\               所有实例共享
@@ -197,10 +197,10 @@ CurseForge 的 `x-api-key` 只发给官方接口，不发给镜像。
 
 ### 皮肤
 
-- 外置登录（`auth/skin.rs`）：请求 `{API 根地址}/sessionserver/session/minecraft/profile/{无连字符 UUID}`，取 `properties` 里 `textures` 的值做 base64 解码，得到 `textures.SKIN.url`（`metadata.model = "slim"` 是纤细手臂）和 `textures.CAPE.url`。返回 204 / 404 视为没有皮肤
-- 微软账户：皮肤/披风地址在登录（或续期）时就已经从 `minecraft/profile` 接口拿到，直接存在账户里，不需要再请求任何接口，`skin.rs` 的 `microsoft_skin` 只是把这两个地址喂给和外置登录共用的贴图下载缓存函数
+- 外置登录（`auth/skin.rs`）：请求 `{API 根地址}/sessionserver/session/minecraft/profile/{无连字符 UUID}`，取 `properties` 里 `textures` 的值做 base64 解码，得到 `textures.SKIN.url`（`metadata.model = "slim"` 是纤细手臂）。`textures.CAPE` **不解析、不下载**：第三方皮肤站的披风不是 Mojang 官方发行的，按 Mojang 对第三方启动器的要求不能展示（哪怕只在启动器内可见），所以外置账户的 `SkinView.cape` 始终为空，前端 `resolveSkin` 也只在微软账户时才传披风。返回 204 / 404 视为没有皮肤
+- 微软账户：皮肤/披风地址在登录（或续期）时就已经从 `minecraft/profile` 接口拿到，直接存在账户里（这是玩家在官方档案里合法拥有的披风，照常显示），不需要再请求任何接口，`skin.rs` 的 `microsoft_skin` 只是把这两个地址喂给和外置登录共用的贴图下载缓存函数
 - 角色信息缓存 10 分钟（`cache\skins\profile-<哈希>.json`），网络失败时用上次的结果。贴图按地址的 SHA-1 缓存成 `cache\skins\<sha1>.png`，只接受 http(s)、PNG 文件头、2 MB 以内。贴图以 data URL 交给前端，canvas 和 WebGL 不会遇到跨域
-- 离线账户和没有皮肤的外置账户显示默认皮肤（`src/skin.ts`）：沿用 Java 版 1.19.2 及以前的规则，`UUID.hashCode()` 为奇数是 Alex，偶数是 Steve。`hashCode` 等于把 32 位十六进制 UUID 切成 4 段 32 位整数全部异或。1.19.3 起游戏改成 9 种默认皮肤，这里没跟
+- 离线账户和没有皮肤的外置账户显示**启动器自己画的占位形象**（`src/skin.ts` 的 `placeholderSkin()`）：不再打包 Mojang 的 Steve / Alex 默认皮肤贴图，而是运行时用 canvas 按标准 64×64 皮肤 UV 布局给头、身体、手臂、腿各填一块启动器蓝色系的纯色，正脸画两个像素眼睛，第二层（帽子、外套）区域保持透明。结果缓存成一张 data URL，3D 预览和头像共用，不需要网络。占位形象固定用经典（粗手臂）模型
 - 头像（`Avatar.vue`）：用 canvas 取皮肤 (8, 8) 处 8×8 的头部，再叠 (40, 8) 处的帽子层，`image-rendering: pixelated` 放大。64×32 的旧格式皮肤帽子层完全不透明时按游戏的做法当作没有帽子。高清皮肤按宽度等比例取。不传 account 时（联机房间里的其他玩家）仍是字母头像
 
 ### 账户面板
@@ -273,27 +273,61 @@ Forge、NeoForge、Fabric、Quilt 四选一。OptiFine 不能搭配 Fabric、Qui
 
 2013 年的 2.0 不在官方清单里，只显示为不能安装的条目，链接到 Wiki。
 
-## 陶瓦联机
+## 联机（EasyTier）
 
-固定使用 Terracotta 0.4.2，版本、文件名、大小和哈希写在 `terracotta/metadata.rs`。
+房间、邀请码、成员、局域网发现都由启动器实现（`src-tauri/src/multiplayer/`），网络层使用 EasyTier 官方程序，不链接、不修改、不随启动器分发。
 
-- 安装：从 GitHub Releases、Gitee 或 CNB 下载 `terracotta-0.4.2-windows-x86_64-pkg.tar.gz`，校验整包的 SHA-512 和 SHA-256，解压后再逐个校验文件，不做任何修改
-- 启动：直接运行 `--hmcl2 <端口文件>`，等陶瓦写出 `{"port": N}`，这样陶瓦是启动器的子进程，能检测意外退出。`--hmcl2` 是陶瓦标注为内部用途的参数，升级陶瓦时要确认它还在
-- 单实例：陶瓦在 `%TEMP%\terracotta\terracotta.lock` 里记录端口。HMCL 或 PCL CE 已经开着陶瓦时直接共用，退出时不关闭它
-- 接口：只监听 127.0.0.1，全部是 GET
-  - `/state`：状态，共 waiting、host-scanning、host-starting、host-ok、guest-connecting、guest-starting、guest-ok、exception 八种
-  - `/state/scanning?player=`：开房
-  - `/state/guesting?room=&player=`：加入
-  - `/state/ide`：回到待机
-  - `/log?fetch=true`：日志
-  - `/panic?peaceful=true`：退出
-- 轮询：联机页打开时约 0.7 秒一次，房间进行中约 1 秒一次，其余时间不请求。连续 4 次失败视为组件已退出
-- 邀请码：`U/XXXX-XXXX-XXXX-XXXX`，字符集是 0-9 和 A-Z 去掉 I、O，换算成 34 进制后必须是 7 的倍数
-- 退出：启动器退出时依次调 `/state/ide`、`/panic?peaceful=true`，再结束子进程
+### EasyTier 组件（`multiplayer/easytier.rs`）
 
-许可证合规：陶瓦是 AGPL-3.0-or-later 加例外条款。启动器只下载未修改的官方程序，只通过 HTTP 接口交互，在联机页底部和关于页标注了版权，不随启动器分发陶瓦。
+- 固定 v2.6.4（GitHub Releases API `releases/latest`，2026-05-12 发布）。发布包 `easytier-windows-x86_64-v2.6.4.zip`，32 657 720 字节，SHA-256 `27af91e270e554709b048bd32327fefd2dfce5062ae1e8701af7550c6f525f84`（来自 API 的 `digest` 字段，并人工下载核对）
+- 下载源：GitHub Releases 与 EasyTier 在 Gitee 上的同名仓库（`gitee.com/EasyTier/EasyTier/releases/download/v2.6.4/…`，人工核对与 GitHub 逐字节相同）。联机 → 设置 里选“GitHub 优先 / Gitee 优先”，失败时自动换另一个；用现有下载器和任务卡片显示进度
+- 只解压 `easytier-core.exe`、`easytier-cli.exe`、`wintun.dll`、`Packet.dll`、`WinDivert64.sys`，逐个校验 SHA-256，先写到临时目录，全部通过后改名为 `<数据目录>\easytier\2.6.4\`。`easytier-web*.exe`（自建 Web 控制台）用不到，不解压
+- 进入房间前，每次运行启动器后做一次完整 SHA-256 校验
+- 升级：改 `easytier.rs` 里的版本、包名、大小、整包和逐个文件的 SHA-256，并核对命令行参数和 `easytier-cli -o json peer list` 的字段是否变化
 
-升级陶瓦：对照 [HMCL 的 `assets/terracotta.json`](https://github.com/HMCL-dev/HMCL) 改 `metadata.rs` 里的版本、文件名、大小和哈希。
+### 提权与进程管理（`multiplayer/elevate.rs`）
+
+虚拟网卡需要管理员权限，启动器本身不以管理员运行：
+
+1. 启动器把启动参数写到 `easytier\run\launch-<id>.json`，用 `ShellExecuteExW` + `runas` 把**自己**以 `--pilot-easytier-host <文件>` 再启动一次（弹 UAC，`SW_HIDE`）。`main.rs` 遇到这个参数时不打开界面，直接进入托管模式。用户在 UAC 点“否”时 `ShellExecuteExW` 失败并返回 `ERROR_CANCELLED`（1223），界面提示“创建虚拟网卡需要管理员权限”
+2. 托管进程（管理员）核对参数里的程序必须是安装目录下的 `easytier-core.exe`，且 SHA-256 与内置值一致，再以 `CREATE_NO_WINDOW` 启动它，标准输出 / 错误写入 `easytier-<id>.log`，并放进 `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` 作业对象（托管进程被强制结束时 easytier-core 也会被系统结束）
+3. 托管进程每 300 ms 检查：easytier-core 自己退出 → 托管进程退出；出现 `stop-<id>` 文件 → 结束 easytier-core；启动器进程（启动时传入的 PID，用 `SYNCHRONIZE` 打开）已退出且不存在 `keep-<id>` 文件 → 结束 easytier-core
+4. 启动器保存 `ShellExecuteExW` 返回的托管进程句柄，用来检测意外退出（显示退出码和日志最后几行）。退出房间时写 `stop-<id>`，等托管进程退出（最多 5 秒），超时再尝试 `TerminateProcess`
+
+这样做是因为非管理员进程能否 `TerminateProcess` 一个管理员进程没有文档保证，而托管进程结束自己的子进程一定可行，启动器只需要写文件。
+
+“关闭启动器时自动退出房间”：开启（默认）时启动器退出会写 `stop-<id>`；关闭时存在 `keep-<id>`，房间保留，`run\session.json` 记下会话，下次启动时如果 RPC 还能访问就接管（没有进程句柄，退出房间时只写停止文件，然后等 RPC 不再响应）。
+
+### 命令行参数（以 v2.6.4 源码 `easytier/src/core.rs`、`easytier-cli.rs` 为准）
+
+- 房主：`--network-name <随机> --network-secret <随机> --peers <服务器>… --ipv4 10.218.118.1/24 --hostname <昵称> --instance-name PilotLauncher --rpc-portal 127.0.0.1:<空闲端口>`
+- 房客：同上，但 `--ipv4` 换成 `--dhcp true`（EasyTier 的 DHCP 从已有节点的网段里挑一个没用的地址，所以房客会落在 10.218.118.0/24）
+- 监听端口用默认值（11010 等），不需要 `--dev-name`
+- 状态：每 2 秒运行 `easytier-cli -p 127.0.0.1:<端口> -o json peer list`。输出是数组，字段 `ipv4 / hostname / cost / lat_ms / tunnel_proto / nat_type / id …`；本机一项 `cost` 为 `Local`，其余为 `p2p` 或 `relay(n)`；公共服务器没有 `ipv4`，不显示。连续 5 次查询失败或托管进程退出视为 EasyTier 已退出
+
+网段 10.218.118.0/24 避开了 EasyTier 默认 DHCP 网段 10.126.126.0/24 和文档示例 10.144.144.0/24。
+
+### 邀请码（`multiplayer/invite.rs`）
+
+`PL-` + base64url（无填充）编码的 `JSON + SHA-256 前 2 字节`。JSON：`{"v":1,"r":房间名,"n":network-name,"s":network-secret,"p":[服务器…]}`。允许夹在一段文字里粘贴。和陶瓦的 `U/XXXX-…` 邀请码不通用。
+
+### 局域网世界（`multiplayer/lan.rs`）
+
+Minecraft 对局域网开放后每 1.5 秒向 `224.0.2.60:4445` 组播 `[MOTD]描述[/MOTD][AD]端口[/AD]`。客户端把**数据包来源 IP** 和 AD 里的端口拼成地址，所以 AD 里只能放端口。
+
+- 房主：用 `socket2` 设置 `SO_REUSEADDR` 后绑定 `0.0.0.0:4445`（游戏的多人游戏页面也会绑定这个端口），在默认网卡和虚拟网卡上加入组播组；只接受来源是本机地址的公告（能 `bind` 到来源 IP 即为本机）。6 秒没收到视为世界已关闭
+- 房主：在 `10.218.118.1:47110` 上提供 `GET /pilot/room`，返回 `{"room","host","world":{motd,port}|null}`
+- 房客：每 2 秒请求一次；连续 3 次失败视为联系不上房主。有世界时在本机 `0.0.0.0:<房主端口>`（被占用则随机）开 TCP 转发到 `10.218.118.1:<端口>`，只接受本机发起的连接；每 1.5 秒向 `224.0.2.60:4445` 发 `[MOTD]房主的描述[/MOTD][AD]本地端口[/AD]`（TTL 1）。游戏看到的地址是“本机 IP:本地端口”，经转发连到房主。房间页同时显示 `10.218.118.1:<端口>` 作为手动地址
+
+### 服务器
+
+保存在 `settings.json` 的 `mpServers`。创建房间时使用所有启用的服务器（最多 8 个），写进邀请码；房客直接使用邀请码里的服务器。延迟检测（`mp_test_servers`）只对 tcp / ws / wss 做 TCP 连接计时，udp / quic / wg 显示“无法检测”。
+
+默认服务器：EasyTier 官方的 `public.easytier.top` 现在是指向 `public.easytier.cn` 的 CNAME，后者 NXDOMAIN（2026-12-08 用 Google 与 AliDNS 的 DoH 查询），官方 GUI 也已不再预置公共服务器。预置的是 EasyTier 官方讨论区 Discussion #1848 里社区成员公开的 `tcp://et-hk.clickor.click:11010`（DNS 可解析，开发环境无法测试 TCP 连通性），界面上注明由社区提供、不保证稳定。
+
+### 许可证合规
+
+EasyTier 是 LGPL-3.0。启动器下载未修改的官方二进制，作为独立进程运行，只通过命令行参数和 `easytier-cli` 交互；联机页底部和 `THIRD_PARTY_NOTICES.md` 注明来源、许可证和“未修改”。
 
 ## 界面
 
@@ -322,10 +356,10 @@ Forge、NeoForge、Fabric、Quilt 四选一。OptiFine 不能搭配 Fabric、Qui
 
 | 类别 | 内容 | 默认 |
 | --- | --- | --- |
-| `cache` 启动器缓存 | `cache\` 下除 `skins\` 以外的全部内容（版本清单、`loader-meta\`、地图和整合包下载残留、OptiFine 安装器、安装器临时目录、已解压的联机组件安装包）；`runtime\`、`authlib\`、`libraries\`、`assets\` 和实例目录顶层及 mods / resourcepacks / shaderpacks 里的 `*.part`、`*.glass-tmp`；`libraries` 里 Forge / NeoForge 的 `*-installer.jar` | 勾选 |
+| `cache` 启动器缓存 | `cache\` 下除 `skins\` 以外的全部内容（版本清单、`loader-meta\`、地图和整合包下载残留、OptiFine 安装器、安装器临时目录、已解压的 EasyTier 安装包）；`runtime\`、`authlib\`、`libraries\`、`assets\` 和实例目录顶层及 mods / resourcepacks / shaderpacks 里的 `*.part`、`*.glass-tmp`；`libraries` 里 Forge / NeoForge 的 `*-installer.jar` | 勾选 |
 | `logs` 游戏日志 | `versions\<实例>\logs\` 下的所有文件。启动器自己不写日志文件 | 勾选 |
 | `crash` 崩溃报告 | `versions\<实例>\crash-reports\`，实例目录下的 `hs_err_pid*.log`、`replay_pid*.log` | 勾选 |
-| `components` 旧组件 | 没有实例需要的 Java 运行时；`terracotta\` 下当前版本和 `run\` 以外、名字以数字开头或是 `.old-` / `.install-` 的目录 | 不勾选 |
+| `components` 旧组件 | 没有实例需要的 Java 运行时；`easytier\` 下当前版本和 `run\` 以外、名字以数字开头或是 `.old-` / `.install-` 的目录；已停用的陶瓦联机目录 `terracotta\`（整个删除，启动器不会自动删它） | 不勾选 |
 
 Java 运行时的判断：
 
@@ -406,8 +440,10 @@ UI：设置页顶部的卡片（有更新时才显示，复用资源详情页同
 - CurseForge 的文件列表只取最近 50 个
 - `mods.toml` 是极简解析，读不到名称时显示文件名
 - zip 只支持 deflate，用 LZMA 等压缩的地图会解压失败
-- 陶瓦不提供延迟数据，所以联机页不显示延迟
-- 默认皮肤只有 Steve 和 Alex 两种（游戏 1.19.3 起有 9 种）
+- 联机需要管理员权限（UAC）；Windows 防火墙可能拦截虚拟网卡（公用网络）上的入站连接，启动器只提示、不改规则
+- 联机延迟来自 EasyTier 的 `lat_ms`，服务器延迟只是 TCP 连接耗时；UDP 类服务器无法检测
+- 一台电脑同时只能在一个房间里；房客侧的局域网转发只在启动器运行时有效
+- 离线账户只显示统一的占位形象，不会和游戏内看到的默认皮肤一致（游戏里离线账户仍然会按自己的规则显示 Mojang 默认皮肤）
 - 离线账户不能设置自定义皮肤
 - 3D 皮肤预览需要 WebGL，显卡驱动不支持时面板里只显示头像
 - 清理时日志文件如果被别的程序占用会跳过，只在结果里计数

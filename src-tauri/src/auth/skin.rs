@@ -3,10 +3,13 @@
 //! - 外置登录账户：请求认证服务器的会话接口
 //!   `{API 根地址}/sessionserver/session/minecraft/profile/{无连字符 UUID}`，
 //!   取 `properties` 里 `name = textures` 的值，base64 解码后得到
-//!   `textures.SKIN.url`（`metadata.model = "slim"` 表示纤细手臂）和 `textures.CAPE.url`。
+//!   `textures.SKIN.url`（`metadata.model = "slim"` 表示纤细手臂）。
+//!   **不读取也不下载第三方披风**（`textures.CAPE`）：第三方皮肤站的披风不是 Mojang 官方发行的，
+//!   按 Mojang 对第三方启动器的要求，启动器不能启用/展示这类披风，哪怕只在启动器内可见。
+//!   微软账户的披风来自官方 `minecraft/profile`，属于玩家合法拥有的官方披风，照常显示。
 //!   贴图由后端下载并缓存到 `<数据目录>/cache/skins/<URL 的 SHA-1>.png`，以 data URL 交给前端，
 //!   这样前端的 canvas / WebGL 不会遇到跨域问题，没有网络时也能显示上次的皮肤。
-//! - 离线账户没有皮肤，前端按 UUID 显示默认的 Steve / Alex（规则见 src/skin.ts）。
+//! - 离线账户没有皮肤，前端显示启动器自己绘制的占位形象（不内置任何 Mojang 皮肤贴图，见 src/skin.ts）。
 
 use std::path::Path;
 use std::time::Duration;
@@ -143,10 +146,8 @@ async fn yggdrasil_skin(core: &Core, account: &Account, force: bool) -> anyhow::
         },
         None => None,
     };
-    let cape = match profile.cape_url.as_deref() {
-        Some(url) => texture_data_url(&core.http, &dir, url).await.ok(),
-        None => None,
-    };
+    // 第三方皮肤站的披风不下载、不展示（见文件顶部说明）
+    let cape: Option<String> = None;
     let source = if skin.is_some() { "yggdrasil" } else { "default" };
     Ok(SkinView {
         skin,
@@ -210,11 +211,7 @@ async fn fetch_profile(http: &reqwest::Client, root: &str, uuid: &str) -> anyhow
             .and_then(|m| m.as_str())
             == Some("slim");
     }
-    out.cape_url = textures
-        .and_then(|t| t.get("CAPE"))
-        .and_then(|c| c.get("url"))
-        .and_then(|u| u.as_str())
-        .map(|s| s.to_string());
+    // 不解析 textures.CAPE：第三方披风不展示（见文件顶部说明），cape_url 始终为空
     Ok(out)
 }
 

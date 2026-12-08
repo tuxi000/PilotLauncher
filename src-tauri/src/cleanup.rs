@@ -23,7 +23,7 @@ use crate::java::runtime;
 use crate::minecraft::version::load_resolved;
 use crate::paths::{GameDirs, Paths};
 use crate::state::Core;
-use crate::terracotta::metadata::{PACKAGE_NAME as TERRACOTTA_PACKAGE, VERSION as TERRACOTTA_VERSION};
+use crate::multiplayer::easytier::{self, PACKAGE_NAME as EASYTIER_PACKAGE};
 use crate::util::read_json;
 
 const CAT_CACHE: &str = "cache";
@@ -95,7 +95,7 @@ pub struct CleanCtx {
     global_java: Option<String>,
     any_game: bool,
     busy: bool,
-    terracotta_installing: bool,
+    easytier_installing: bool,
 }
 
 impl CleanCtx {
@@ -114,7 +114,7 @@ impl CleanCtx {
             global_java: core.settings().java_path,
             any_game,
             busy,
-            terracotta_installing: core.terracotta.installing.load(Ordering::SeqCst),
+            easytier_installing: core.multiplayer.installing.load(Ordering::SeqCst),
         }
     }
 }
@@ -297,7 +297,8 @@ fn cache_label(name: &str) -> String {
         "modpacks" => "整合包下载残留".into(),
         "optifine" => "OptiFine 安装器".into(),
         "installer-tmp" => "安装器临时文件".into(),
-        n if n == TERRACOTTA_PACKAGE => "联机组件安装包（已解压）".into(),
+        n if n == EASYTIER_PACKAGE => "EasyTier 安装包（已解压）".into(),
+        n if n.starts_with("terracotta-") => "陶瓦联机安装包（已停用）".into(),
         n => n.to_string(),
     }
 }
@@ -571,7 +572,7 @@ fn needed_java(c: &CleanCtx) -> Result<JavaNeed, String> {
     Ok(need)
 }
 
-/// 4. 不再使用的旧组件：没有实例需要的 Java 运行时、旧版本的联机组件
+/// 4. 不再使用的旧组件：没有实例需要的 Java 运行时、旧版本的 EasyTier、已停用的陶瓦联机组件
 fn plan_components(c: &CleanCtx) -> Plan {
     let mut plan = Plan::default();
 
@@ -623,10 +624,10 @@ fn plan_components(c: &CleanCtx) -> Plan {
         }
     }
 
-    // 联机组件：只保留当前版本目录和运行时用的 run/
-    if c.terracotta_installing {
-        plan.notes.push("联机组件正在安装，本次不清理旧版本".into());
-    } else if let Ok(rd) = std::fs::read_dir(c.paths.terracotta_dir()) {
+    // 联机组件 EasyTier：只保留当前版本目录和运行时用的 run/
+    if c.easytier_installing {
+        plan.notes.push("EasyTier 正在安装，本次不清理旧版本".into());
+    } else if let Ok(rd) = std::fs::read_dir(c.paths.easytier_dir()) {
         for entry in rd.flatten() {
             let Ok(ft) = entry.file_type() else {
                 continue;
@@ -635,27 +636,43 @@ fn plan_components(c: &CleanCtx) -> Plan {
                 continue;
             }
             let name = entry.file_name().to_string_lossy().to_string();
-            if name == TERRACOTTA_VERSION || name == "run" {
+            if !easytier::is_stale_dir_name(&name) {
                 continue;
             }
-            let looks_like_version = name.chars().next().map(|ch| ch.is_ascii_digit()).unwrap_or(false);
             let temp = name.starts_with(".old-") || name.starts_with(".install-");
-            if !looks_like_version && !temp {
-                continue;
-            }
             let dir = entry.path();
             let (files, bytes) = dir_usage(&dir);
             plan.details.push(CleanupDetail {
                 label: if temp {
-                    "联机组件安装残留".to_string()
+                    "EasyTier 安装残留".to_string()
                 } else {
-                    format!("联机组件旧版本 {name}")
+                    format!("旧版 EasyTier {name}")
                 },
                 files,
                 bytes,
             });
             plan.targets.push(Target::Dir {
                 path: dir,
+                files,
+                bytes,
+                keep_root: false,
+                first: None,
+            });
+        }
+    }
+
+    // 已停用的陶瓦联机组件（换成 EasyTier 之前安装的），整个目录都不再使用
+    let legacy = c.paths.legacy_terracotta_dir();
+    if let Ok(meta) = std::fs::symlink_metadata(&legacy) {
+        if meta.is_dir() {
+            let (files, bytes) = dir_usage(&legacy);
+            plan.details.push(CleanupDetail {
+                label: "陶瓦联机组件（已停用）".to_string(),
+                files,
+                bytes,
+            });
+            plan.targets.push(Target::Dir {
+                path: legacy,
                 files,
                 bytes,
                 keep_root: false,
@@ -775,7 +792,7 @@ const CATEGORIES: [(&str, &str, &str, bool); 4] = [
     (
         CAT_COMPONENTS,
         "不再使用的旧组件",
-        "没有任何实例需要的 Java 运行时、旧版本的联机组件。以后需要时会自动重新下载",
+        "没有任何实例需要的 Java 运行时、旧版本的 EasyTier、已停用的陶瓦联机组件。Java 和 EasyTier 以后需要时会重新下载",
         false,
     ),
 ];

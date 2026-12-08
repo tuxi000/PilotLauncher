@@ -125,8 +125,12 @@ impl Paths {
     pub fn skins_dir(&self) -> PathBuf {
         self.cache_dir().join("skins")
     }
-    /// 联机组件（Terracotta | 陶瓦联机）：<数据目录>/terracotta/<版本>/
-    pub fn terracotta_dir(&self) -> PathBuf {
+    /// 联机组件（EasyTier）：<数据目录>/easytier/<版本>/，运行时文件在 easytier/run/
+    pub fn easytier_dir(&self) -> PathBuf {
+        self.data_dir.join("easytier")
+    }
+    /// 已停用的旧联机组件（陶瓦联机）目录：只在“清理 → 不再使用的旧组件”里删除，不会自动删除
+    pub fn legacy_terracotta_dir(&self) -> PathBuf {
         self.data_dir.join("terracotta")
     }
     /// 默认游戏目录：优先 exe 同目录的 .minecraft，不可写时回退到 %APPDATA% 下

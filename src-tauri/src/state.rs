@@ -33,8 +33,8 @@ pub struct Core {
     pub launching: Mutex<HashSet<String>>,
     /// 每个实例最近一次运行的日志
     pub logs: Mutex<HashMap<String, LogBuffer>>,
-    /// 联机组件（Terracotta | 陶瓦联机）
-    pub terracotta: crate::terracotta::Manager,
+    /// 联机（房间、成员、局域网发现；网络层为 EasyTier）
+    pub multiplayer: crate::multiplayer::Manager,
     /// MC 百科中文模组名查询的内存缓存(src/modAliases.ts 静态表查不到时的联网兜底)
     pub mcmod_cache: McmodCache,
 }
@@ -60,7 +60,7 @@ impl Core {
             games: Mutex::new(HashMap::new()),
             launching: Mutex::new(HashSet::new()),
             logs: Mutex::new(HashMap::new()),
-            terracotta: crate::terracotta::Manager::new()?,
+            multiplayer: crate::multiplayer::Manager::new()?,
             mcmod_cache: McmodCache::new(),
             paths,
         })

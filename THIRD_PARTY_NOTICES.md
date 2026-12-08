@@ -5,7 +5,7 @@ PilotLauncher 的**源代码**以 [MIT 许可证](LICENSE) 发布。以下素材
 > NOT AN OFFICIAL MINECRAFT PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT.
 > 本项目不是 Minecraft 官方产品，未经 Mojang 或 Microsoft 批准，也与它们没有关联。
 
-## 仓库中包含的素材（`src/assets/icons/`、`src/assets/skins/`）
+## 仓库中包含的素材（`src/assets/icons/`）
 
 | 文件 | 内容 | 版权 / 许可 |
 | --- | --- | --- |
@@ -13,7 +13,6 @@ PilotLauncher 的**源代码**以 [MIT 许可证](LICENSE) 发布。以下素材
 | `fabric.png` | FabricMC 的项目图标 | 归 FabricMC 项目所有 |
 | `neoforge.png` | NeoForged 的项目 logo（去掉底板） | 归 NeoForged 项目所有 |
 | `quilt.png` | QuiltMC 官方 logo（[QuiltMC/art](https://github.com/QuiltMC/art)） | CC0 1.0 |
-| `skins/steve.png`、`skins/alex.png` | Minecraft 默认皮肤贴图（64×64），用于没有自定义皮肤的账户的头像和 3D 预览。取自 [InventivetalentDev/minecraft-assets](https://github.com/InventivetalentDev/minecraft-assets)（1.21.4 分支，`textures/entity/player/wide/steve.png` 与 `slim/alex.png`），未做修改 | © Mojang Studios / Microsoft，**不适用 MIT 许可**。如权利人要求，将立即移除 |
 
 “Minecraft” 是 Mojang Synergies AB 的商标；Forge、NeoForge、Fabric、Quilt、OptiFine 等名称归各自项目所有，在本项目中仅用于说明兼容性。
 
@@ -21,7 +20,7 @@ PilotLauncher 的**源代码**以 [MIT 许可证](LICENSE) 发布。以下素材
 
 | 程序 | 用途 | 许可 |
 | --- | --- | --- |
-| [Terracotta \| 陶瓦联机](https://github.com/burningtnt/Terracotta)（基于 [EasyTier](https://github.com/EasyTier/EasyTier)） | 联机功能。启动器下载**未修改**的官方二进制并校验哈希，只通过它的本地 HTTP 接口交互，并在界面中标注版权 | AGPL-3.0-or-later（附例外条款） |
+| [EasyTier](https://github.com/EasyTier/EasyTier) v2.6.4（© EasyTier 贡献者） | 联机功能的网络层。启动器在用户点击安装时从 [GitHub Releases](https://github.com/EasyTier/EasyTier/releases/tag/v2.6.4) 或 EasyTier 在 [Gitee](https://gitee.com/EasyTier/EasyTier/releases) 上的同名仓库下载官方发布包 `easytier-windows-x86_64-v2.6.4.zip`（SHA-256 `27af91e270e554709b048bd32327fefd2dfce5062ae1e8701af7550c6f525f84`），校验后原样解压其中的 `easytier-core.exe`、`easytier-cli.exe`、`wintun.dll`、`Packet.dll`、`WinDivert64.sys`，**未做任何修改**；启动器只通过命令行参数启动它、通过 `easytier-cli` 查询状态，不链接、不随启动器分发。源代码见其仓库 | [LGPL-3.0](https://github.com/EasyTier/EasyTier/blob/main/LICENSE) |
 | [authlib-injector](https://github.com/yushijinhun/authlib-injector) | 外置登录 | AGPL-3.0 |
 | Mojang 官方 Java 运行时、Minecraft 游戏文件 | 运行游戏 | 归 Mojang / Microsoft 所有，按需从官方或镜像下载 |
 
