@@ -243,7 +243,7 @@ async fn launch_inner(core: &Arc<Core>, name: &str) -> anyhow::Result<()> {
     let dirs = core.game_dirs();
     let settings = core.settings();
 
-    // 账户
+    // 账户（含正版资格检查：离线 / 外置账户必须在有正版资格时才能启动，见 `AccountStore::genuine_verified`）
     preparing(core, name, "检查账户");
     let account = {
         let store = core.accounts.lock().await;
@@ -251,10 +251,14 @@ async fn launch_inner(core: &Arc<Core>, name: &str) -> anyhow::Result<()> {
             .selected_account
             .clone()
             .ok_or_else(|| anyhow!("请先在首页添加并选择一个账户"))?;
-        store
+        let account = store
             .get(&id)
             .cloned()
-            .ok_or_else(|| anyhow!("所选账户不存在，请重新选择"))?
+            .ok_or_else(|| anyhow!("所选账户不存在，请重新选择"))?;
+        if matches!(account.kind, AccountKind::Offline | AccountKind::Yggdrasil) && !store.genuine_verified() {
+            bail!("使用离线/外置账户启动游戏需要先登录一个拥有 Minecraft Java 版的微软账户");
+        }
+        account
     };
 
     let meta = instance::load_meta(&dirs, name)?;

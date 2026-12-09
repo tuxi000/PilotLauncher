@@ -207,6 +207,15 @@ impl AccountStore {
         self.accounts.iter().map(AccountView::from).collect()
     }
 
+    /// 是否有“正版资格”：账户列表里至少有一个登录状态有效（`needs_relogin == false`）的微软账户。
+    /// 微软账户只会在登录流程通过 entitlement 检查（确认持有 Minecraft Java 版）之后才会被保存，
+    /// 见 `commands.rs` 的 `run_msa_login`。添加离线 / 外置登录账户、用它们启动游戏都以此为前提。
+    pub fn genuine_verified(&self) -> bool {
+        self.accounts
+            .iter()
+            .any(|a| a.kind == AccountKind::Microsoft && !a.needs_relogin)
+    }
+
     pub fn get(&self, id: &str) -> Option<&Account> {
         self.accounts.iter().find(|a| a.id == id)
     }

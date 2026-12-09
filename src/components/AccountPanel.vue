@@ -76,6 +76,7 @@ watch(
       if (current.value) loadSkin(current.value)
       // 没有账户时直接打开添加表单
       adding.value = store.accounts.length === 0
+      lockedMode()
     } else {
       window.removeEventListener('keydown', onKey)
       window.removeEventListener('resize', layout)
@@ -138,9 +139,22 @@ const busy = ref(false)
 /** 微软登录的步骤式对话框（设备码流程），单独弹出在账户面板之上 */
 const msaDialogOpen = ref(false)
 const msaConfigured = computed(() => store.sys?.msaConfigured ?? false)
+/** 正版资格：没有时“离线账户”“外置登录”不能添加（后端同样会拦截） */
+const genuineVerified = computed(() => store.genuineVerified)
+const lockHint = computed(() =>
+  msaConfigured.value
+    ? '需要先登录一个拥有 Minecraft Java 版的微软账户'
+    : '当前版本暂未开放微软登录，暂时无法添加离线或外置账户',
+)
+/** 没有正版资格时，添加表单停在“微软账户” */
+function lockedMode() {
+  if (!genuineVerified.value && mode.value !== 'microsoft') mode.value = 'microsoft'
+}
+watch(genuineVerified, lockedMode)
 
 function startAdd() {
   adding.value = true
+  lockedMode()
   // 列表先淡出再换成表单（out-in），等表单插入后再聚焦
   window.setTimeout(() => {
     const el = document.querySelector<HTMLInputElement>('.ap-panel .add-pane input')
@@ -325,6 +339,7 @@ async function login(profileId?: string) {
                         {{ kindLabel(a) }}<span v-if="a.needsRelogin" class="relogin"> · 需要重新登录</span>
                       </div>
                     </div>
+                    <span v-if="a.kind !== 'microsoft' && !genuineVerified" class="badge warning lock-badge">需要正版验证</span>
                     <span v-if="store.settings?.selectedAccount === a.id" class="cur" title="当前账户">
                       <Icon name="check" :size="14" :stroke="2.6" />
                     </span>
@@ -351,11 +366,12 @@ async function login(profileId?: string) {
               <Segmented
                 v-model="mode"
                 :options="[
-                  { value: 'offline', label: '离线账户' },
-                  { value: 'yggdrasil', label: '外置登录' },
+                  { value: 'offline', label: '离线账户', disabled: !genuineVerified },
+                  { value: 'yggdrasil', label: '外置登录', disabled: !genuineVerified },
                   { value: 'microsoft', label: '微软账户' },
                 ]"
               />
+              <span v-if="!genuineVerified" class="hint warn"><Icon name="info" :size="13" /> {{ lockHint }}</span>
               <Transition name="pane" mode="out-in">
                 <div v-if="mode === 'offline'" key="offline" class="form">
                   <div class="field">
@@ -438,7 +454,7 @@ async function login(profileId?: string) {
                 <button
                   v-if="mode === 'offline'"
                   class="btn primary"
-                  :disabled="busy || !offlineName"
+                  :disabled="busy || !offlineName || !genuineVerified"
                   @click="addOffline"
                 >
                   <span v-if="busy" class="spinner" /> 添加
@@ -446,7 +462,7 @@ async function login(profileId?: string) {
                 <button
                   v-else-if="mode === 'yggdrasil'"
                   class="btn primary"
-                  :disabled="busy || !server || !username || !password"
+                  :disabled="busy || !server || !username || !password || !genuineVerified"
                   @click="login()"
                 >
                   <span v-if="busy" class="spinner" /> 登录
@@ -655,6 +671,9 @@ html[data-theme='dark'] .stage-floor {
 }
 .relogin {
   color: color-mix(in srgb, var(--warning) 80%, var(--text));
+}
+.lock-badge {
+  flex: none;
 }
 .msa-intro {
   padding: 6px 0;

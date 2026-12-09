@@ -231,21 +231,33 @@ pub async fn clear_finished_tasks(core: AppState<'_>) -> CmdResult<Vec<TaskSnaps
 
 // ───────────────────────── 账户 ─────────────────────────
 
+/// 没有正版资格时添加离线 / 外置登录账户的报错（权威检查在后端，前端只做提示）
+const GENUINE_REQUIRED_TO_ADD: &str = "请先登录一个拥有 Minecraft Java 版的微软账户，才能添加离线账户或外置登录账户";
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AccountList {
     pub accounts: Vec<AccountView>,
     pub selected: Option<String>,
+    /// 是否有正版资格（至少一个登录状态有效的微软账户，见 `AccountStore::genuine_verified`）；
+    /// 为 false 时前端禁用“离线账户 / 外置登录”入口，并给已有的离线 / 外置账户标上“需要正版验证”
+    pub genuine_verified: bool,
 }
 
 #[tauri::command]
 pub async fn list_accounts(core: AppState<'_>) -> CmdResult<AccountList> {
-    let accounts = core.accounts.lock().await.views();
-    Ok(AccountList { accounts, selected: core.settings().selected_account })
+    let store = core.accounts.lock().await;
+    let accounts = store.views();
+    let genuine_verified = store.genuine_verified();
+    drop(store);
+    Ok(AccountList { accounts, selected: core.settings().selected_account, genuine_verified })
 }
 
 #[tauri::command]
 pub async fn add_offline_account(core: AppState<'_>, name: String) -> CmdResult<AccountView> {
+    if !core.accounts.lock().await.genuine_verified() {
+        return Err(GENUINE_REQUIRED_TO_ADD.into());
+    }
     let name = name.trim().to_string();
     validate_offline_name(&name).cmd()?;
     let account = Account {
@@ -366,6 +378,9 @@ pub async fn add_yggdrasil_account(
     password: String,
     profile_id: Option<String>,
 ) -> CmdResult<YggLoginResult> {
+    if !core.accounts.lock().await.genuine_verified() {
+        return Err(GENUINE_REQUIRED_TO_ADD.into());
+    }
     if username.trim().is_empty() || password.is_empty() {
         return Err("请输入账号和密码".into());
     }
@@ -374,17 +389,19 @@ pub async fn add_yggdrasil_account(
 
 #[tauri::command]
 pub async fn remove_account(core: AppState<'_>, id: String) -> CmdResult<AccountList> {
+    // 删除最后一个微软账户也允许：不级联删除离线 / 外置账户，它们之后只是被锁住（genuine_verified 变为 false）
     let mut store = core.accounts.lock().await;
     store.remove(&id).cmd()?;
     let next = store.accounts.first().map(|a| a.id.clone());
     let accounts = store.views();
+    let genuine_verified = store.genuine_verified();
     drop(store);
     let selected = if core.settings().selected_account.as_deref() == Some(id.as_str()) {
         core.update_settings(|s| s.selected_account = next).cmd()?.selected_account
     } else {
         core.settings().selected_account
     };
-    Ok(AccountList { accounts, selected })
+    Ok(AccountList { accounts, selected, genuine_verified })
 }
 
 #[tauri::command]

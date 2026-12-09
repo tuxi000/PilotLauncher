@@ -166,6 +166,8 @@ export interface AccountView {
 export interface AccountList {
   accounts: AccountView[]
   selected: string | null
+  /** 是否有正版资格（至少一个登录状态有效的微软账户）；为 false 时离线 / 外置账户不能添加，已有的也不能启动 */
+  genuineVerified: boolean
 }
 
 export interface GameProfile {

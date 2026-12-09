@@ -154,6 +154,12 @@ function primary() {
     openLog(inst.value.name)
     return
   }
+  // 离线 / 外置账户需要正版资格（后端启动时还会再检查一次）
+  if (currentAccount.value.kind !== 'microsoft' && !store.genuineVerified) {
+    toast('使用离线/外置账户启动游戏需要先登录一个拥有 Minecraft Java 版的微软账户', 'error')
+    openAccountPanel()
+    return
+  }
   doKick()
   launchInstance(inst.value.name)
 }

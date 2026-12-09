@@ -50,10 +50,10 @@ Windows only for now.
 - See, enable, disable or remove installed mods from the instance page
 
 **Accounts**
-- Offline accounts
-- authlib-injector accounts (LittleSkin and other skin sites)
+- Microsoft sign-in: it uses Microsoft's official device code flow, so the launcher never sees your password. Sign-in checks that the account owns Minecraft: Java Edition, and accounts that don't are not saved. This project's app ID has **not been approved by Mojang**, so the option is disabled in release builds for now. If you build it yourself, you can use your own approved `msaClientId` (see "Building from source")
+- Offline accounts and authlib-injector accounts (LittleSkin and other skin sites): starting with v0.5.0, **they can only be used after you sign in with a Microsoft account that owns Minecraft: Java Edition**. Without a valid Microsoft account in the launcher, you can't add offline or authlib-injector accounts, and existing ones are marked "需要正版验证" (needs genuine verification): you can still select or remove them, but you can't launch the game with them
+- Because Microsoft sign-in isn't available in release builds until the app ID is approved, release builds can't add offline or authlib-injector accounts for now
 - Click the avatar at the bottom left to open the account panel with a 3D model of your skin you can drag around. authlib-injector accounts show the skin from the skin site (third-party capes are not shown), Microsoft accounts show the skin and cape from the official profile, and offline accounts show a placeholder figure drawn by the launcher (Mojang's default skins are not bundled)
-- Microsoft sign-in: the code is in place (it uses Microsoft's official device code flow, so the launcher never sees your password), but this project's app ID has **not been approved by Mojang**, so the option is disabled in release builds for now
 - Switch accounts right from the home page; avatars use your skin's head
 
 **Multiplayer**
@@ -111,13 +111,21 @@ Each release has two files:
 ## Getting started
 
 1. Put `pilot-launcher.exe` in a new, empty folder. A path without non-ASCII characters is safest
-2. Click the avatar at the bottom left and add an offline or authlib-injector account
+2. Click the avatar at the bottom left and first sign in under "Microsoft account" with an account that owns Minecraft: Java Edition. After that, you can also add offline or authlib-injector accounts if you need them (a genuine Microsoft account is required first). Microsoft sign-in isn't available in release builds yet; see the FAQ below
 3. Go to "Download" → "Game versions", pick a version and install it. Choose a mod loader in the dialog if you want mods
 4. Back on the home page, click the launch button. Java is downloaded on the first launch, so give it a moment
 
 Multiplayer: open the "Multiplayer" page and install EasyTier first. The host clicks "Create room" and shares the invite code; guests click "Join room" and paste it. Windows will show a UAC prompt when you enter a room; click "Yes" (creating the virtual network adapter needs administrator rights). The host then presses Esc → Open to LAN in game, and the world appears in the guests' "Multiplayer" list.
 
 ## FAQ
+
+**Why can't I add an offline or authlib-injector account?**
+
+Starting with v0.5.0, offline and authlib-injector accounts require signing in with a Microsoft account that owns Minecraft: Java Edition first. This rule stays in all future versions. The app ID used by release builds hasn't been approved by Mojang yet, so Microsoft sign-in isn't available, which means offline and authlib-injector accounts can't be added for now either. If you build it yourself, you can configure your own approved `msaClientId` (see "Building from source").
+
+**My existing offline / authlib-injector accounts say "需要正版验证" (needs genuine verification) and won't launch**
+
+After upgrading to v0.5.0, if there's no valid Microsoft account in the account list, existing offline and authlib-injector accounts are locked. They are not deleted and you can still select or remove them, but you can't launch the game with them. Signing in with a Microsoft account that owns Minecraft: Java Edition unlocks them automatically. If you remove the last Microsoft account, or the Microsoft account's sign-in expires and needs to be renewed, they are locked again until you sign in again.
 
 **CurseForge search returns nothing**
 
@@ -177,7 +185,7 @@ scripts\build.bat
 
 **CurseForge API key**: copy `config.local.example.json` to `config.local.json` and put your own key in it (get one from [CurseForge for Studios](https://console.curseforge.com/)). This file is ignored by Git.
 
-**Microsoft sign-in**: put `msaClientId` in the same `config.local.json`. You need to register an app in the [Azure Portal](https://portal.azure.com) to get a client ID (public client, device code flow allowed), then submit it to Mojang at [aka.ms/mce-reviewappid](https://aka.ms/mce-reviewappid). Until it's approved, sign-in fails at the "Minecraft login" step. Without it, the "Microsoft account" option in the account panel is disabled.
+**Microsoft sign-in**: put `msaClientId` in the same `config.local.json`. You need to register an app in the [Azure Portal](https://portal.azure.com) to get a client ID (public client, device code flow allowed), then submit it to Mojang at [aka.ms/mce-reviewappid](https://aka.ms/mce-reviewappid). Until it's approved, sign-in fails at the "Minecraft login" step. Without it, the "Microsoft account" option in the account panel is disabled, so offline and authlib-injector accounts can't be added either.
 
 Implementation notes (project layout, mirror rules, how mod loaders are installed and so on) are in [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) (Chinese).
 

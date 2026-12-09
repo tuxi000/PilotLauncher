@@ -64,6 +64,8 @@ export const store = reactive({
   sys: null as SystemInfo | null,
   instances: [] as InstanceView[],
   accounts: [] as AccountView[],
+  /** 是否有正版资格（后端 list_accounts / remove_account 给出）；为 false 时离线 / 外置账户被锁住 */
+  genuineVerified: false,
   tasks: {} as Record<string, TaskSnapshot>,
   games: {} as Record<string, GameStateEvent>,
   logs: {} as Record<string, string[]>,
@@ -142,6 +144,7 @@ export async function refreshAccounts() {
   try {
     const list = await api.listAccounts()
     store.accounts = list.accounts
+    store.genuineVerified = list.genuineVerified
     if (store.settings) store.settings.selectedAccount = list.selected
     loadSkins(list.accounts)
   } catch (e) {
@@ -184,6 +187,7 @@ export async function removeAccount(id: string) {
   try {
     const list = await api.removeAccount(id)
     store.accounts = list.accounts
+    store.genuineVerified = list.genuineVerified
     if (store.settings) store.settings.selectedAccount = list.selected
     loadSkins(list.accounts)
   } catch (e) {

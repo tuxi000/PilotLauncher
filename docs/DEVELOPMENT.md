@@ -158,6 +158,18 @@ CurseForge 的 `x-api-key` 只发给官方接口，不发给镜像。
 - 微软正版登录：设备码流程（见下），账户类型 `microsoft`，和离线/外置登录三选一并列
 - 令牌默认加密存进 Windows 凭据管理器（见"令牌安全存储"），凭据管理器不可用时退回明文存 `accounts.json`；都不保存密码
 
+### 正版资格（v0.5.0 起）
+
+离线账户和外置登录（authlib-injector）账户都要求先有"正版资格"才能添加和启动。这是长期规则，不是某个版本的临时限制。
+
+- 判定：`AccountStore::genuine_verified()`（`auth/store.rs`）——账户列表里至少有一个 `kind == Microsoft` 且 `needs_relogin == false` 的账户。微软账户只会在 `run_msa_login` 里 `mc_check_entitlement` 通过（确认持有 Java 版）之后才 `upsert` 保存，没有 Java 版直接报错、不保存
+- 后端拦截（权威检查，前端只是提示）：
+  - `commands.rs` 的 `add_offline_account`、`add_yggdrasil_account` 一开始就检查，没有资格直接返回错误 `GENUINE_REQUIRED_TO_ADD`；`check_auth_server` 只是检测服务器，不拦
+  - `launch::launch_inner` 的"检查账户"一步（取出所选账户的同一个锁里）：账户是 `Offline` / `Yggdrasil` 且没有资格时直接报错，不进入后续的文件检查、Java、authlib-injector 等步骤
+  - `remove_account` 允许删掉最后一个微软账户，不级联删除离线 / 外置账户，它们之后只是被锁住；微软账户续期失败被标成 `needsRelogin` 时同样会失去资格
+- 给前端：`list_accounts` / `remove_account` 返回的 `AccountList` 里带 `genuineVerified`，`store.ts` 存到 `store.genuineVerified`
+- 前端提示：`AccountPanel.vue` 没有资格时把"离线账户""外置登录"两个分段禁用并显示一行 `.hint.warn` 说明（`msaConfigured=false` 时文案改成"当前版本暂未开放微软登录……"），添加表单停在"微软账户"；列表里的离线 / 外置账户加一个 `badge warning`"需要正版验证"，仍可选中、删除。`HomePage.vue` 的 `primary()` 在当前账户是离线 / 外置且没有资格时 toast 并打开账户面板，不调用启动
+
 ### 微软正版登录（设备码流程）
 
 面向个人微软账户（`consumers` 租户），不支持企业/教育账户。`auth/msa.rs` 实现，`commands.rs` 的
@@ -432,7 +444,7 @@ UI：设置页顶部的卡片（有更新时才显示，复用资源详情页同
 ## 已知限制
 
 - 只支持 Windows x64
-- 微软正版登录需要自己配置经 Mojang 批准的 Client ID（见"微软正版登录"一节），没配置时该功能禁用
+- 微软正版登录需要自己配置经 Mojang 批准的 Client ID（见"微软正版登录"一节），没配置时该功能禁用，离线 / 外置账户也因此无法添加（见"正版资格"）
 - 账户令牌默认存进 Windows 凭据管理器；凭据管理器不可用时才会退回明文存 `accounts.json`
 - Java 8 不支持 `@argfile`，classpath 特别长时可能超过 Windows 命令行长度上限（原版不会碰到）
 - 1.5 以前没有安装器的 Forge 不支持
