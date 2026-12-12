@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch, type Component } from 'vue'
+import { computed, onMounted, ref, type Component } from 'vue'
 import TitleBar from './components/TitleBar.vue'
 import SplashScreen from './components/SplashScreen.vue'
 import SideNav from './components/SideNav.vue'
@@ -31,17 +31,8 @@ const pages: Record<Page, Component> = {
 const current = computed(() => pages[store.page])
 
 // 开场动画只是盖在主界面上面的一层遮罩,主界面始终挂载(不等开场动画),
-// 后端初始化、设置加载照常并行进行。splashKey 变化时强制重新创建 SplashScreen,
-// 用于"设置->外观"里的"预览开场动画"按钮重新播放一遍。
+// 后端初始化、设置加载照常并行进行。
 const splashDone = ref(false)
-const splashKey = ref(0)
-watch(
-  () => store.splashPreviewSeq,
-  () => {
-    splashKey.value++
-    splashDone.value = false
-  },
-)
 
 onMounted(init)
 </script>
@@ -58,6 +49,7 @@ onMounted(init)
         <div v-else class="ambient-host">
           <AmbientBackground
             :palette="store.settings?.backgroundPalette ?? 'blue'"
+            :variant="store.settings?.backgroundStyle ?? 0"
             :animated="store.settings?.backgroundAnimation ?? true"
           />
         </div>
@@ -89,7 +81,7 @@ onMounted(init)
       </div>
     </Transition>
   </div>
-  <SplashScreen v-if="!splashDone" :key="splashKey" @done="splashDone = true" />
+  <SplashScreen v-if="!splashDone" @done="splashDone = true" />
 </template>
 
 <style scoped>

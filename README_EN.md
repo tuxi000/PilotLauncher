@@ -45,15 +45,16 @@ Windows only for now.
 - Search and download mods, modpacks, resource packs, shader packs, data packs and worlds from Modrinth and CurseForge
 - Files are filtered by the instance's game version and loader, and required dependencies are listed and installed together
 - Data packs go into the world you pick, and worlds are extracted into `saves`
+- The Worlds tab can open [Minecraft Maps](https://www.minecraftmaps.com/) in your browser; drag a downloaded map zip into the launcher window to import it into an instance's saves
 - Optional MCIM mirror for faster downloads in mainland China
 - Modpacks in Modrinth (`.mrpack`) and CurseForge format, online or from a local file
 - See, enable, disable or remove installed mods from the instance page
 
 **Accounts**
-- Microsoft sign-in: it uses Microsoft's official device code flow, so the launcher never sees your password. Sign-in checks that the account owns Minecraft: Java Edition, and accounts that don't are not saved. This project's app ID has **not been approved by Mojang**, so the option is disabled in release builds for now. If you build it yourself, you can use your own approved `msaClientId` (see "Building from source")
+- Microsoft sign-in: it uses Microsoft's official device code flow, so the launcher never sees your password. Sign-in checks that the account owns Minecraft: Java Edition, and accounts that don't are not saved. This project's app ID has been approved by Mojang, so it works in release builds. If you build it yourself, you need your own approved `msaClientId` (see "Building from source")
 - Offline accounts and authlib-injector accounts (LittleSkin and other skin sites): starting with v0.5.0, **they can only be used after you sign in with a Microsoft account that owns Minecraft: Java Edition**. Without a valid Microsoft account in the launcher, you can't add offline or authlib-injector accounts, and existing ones are marked "需要正版验证" (needs genuine verification): you can still select or remove them, but you can't launch the game with them
 - Because Microsoft sign-in isn't available in release builds until the app ID is approved, release builds can't add offline or authlib-injector accounts for now
-- Click the avatar at the bottom left to open the account panel with a 3D model of your skin you can drag around. authlib-injector accounts show the skin from the skin site (third-party capes are not shown), Microsoft accounts show the skin and cape from the official profile, and offline accounts show a placeholder figure drawn by the launcher (Mojang's default skins are not bundled)
+- Click the avatar at the bottom left to open the account panel with a 3D model of your skin you can drag around. authlib-injector accounts show the skin from the skin site (third-party capes are not shown), Microsoft accounts show the skin and cape from the official profile, and offline accounts show a placeholder figure drawn by the launcher (Mojang's default skins are not bundled). The "动作" (Actions) menu makes the model run, sneak, punch, fly, nod, bow, sit, or dance, spin, backflip, rave and do the yangge
 - Switch accounts right from the home page; avatars use your skin's head
 
 **Multiplayer**
@@ -66,7 +67,7 @@ Windows only for now.
 
 **Interface**
 - Translucent glass-style interface, light and dark themes that follow the system
-- Three background color schemes, or use your own image
+- Seven background color schemes and three background styles, or use your own image
 - A live view of your PC's memory usage next to the game memory setting
 - Live game log, with hints for common crash causes
 - Interface animations can be turned off in Settings, and are reduced automatically when the system asks for reduced motion
@@ -87,10 +88,10 @@ Windows only for now.
 - The Settings page also has a manual "Check for updates" button, and auto-check can be turned off
 
 **More**
-- The "More" page: help links (Chinese Minecraft Wiki, etc.), downloading an arbitrary direct link into an instance's mods / resourcepacks / shaderpacks / a save / config, and a feedback entry
+- The "More" page: help links (Chinese Minecraft Wiki, MC 百科 / mcmod.cn, etc.), a built-in offline knowledge base (versions and Java, mod loaders, mods and modpacks, troubleshooting, multiplayer), downloading an arbitrary direct link into an instance's mods / resourcepacks / shaderpacks / a save / config, and a feedback entry
 
 **Splash screen**
-- A short splash animation plays on every launch (a cube grows in the middle and a ring spins once around it, then the main window appears). It takes a little over a second and can't be skipped; you can replay it from Settings
+- A short splash animation plays on every launch (a cube grows in the middle and a ring spins once around it, then the main window appears). It takes a little over a second and can't be skipped
 
 ## Download
 
@@ -121,7 +122,7 @@ Multiplayer: open the "Multiplayer" page and install EasyTier first. The host cl
 
 **Why can't I add an offline or authlib-injector account?**
 
-Starting with v0.5.0, offline and authlib-injector accounts require signing in with a Microsoft account that owns Minecraft: Java Edition first. This rule stays in all future versions. The app ID used by release builds hasn't been approved by Mojang yet, so Microsoft sign-in isn't available, which means offline and authlib-injector accounts can't be added for now either. If you build it yourself, you can configure your own approved `msaClientId` (see "Building from source").
+Starting with v0.5.0, offline and authlib-injector accounts require signing in with a Microsoft account that owns Minecraft: Java Edition first. This rule stays in all future versions. If you build it yourself, Microsoft sign-in needs your own approved `msaClientId` (see "Building from source").
 
 **My existing offline / authlib-injector accounts say "需要正版验证" (needs genuine verification) and won't launch**
 

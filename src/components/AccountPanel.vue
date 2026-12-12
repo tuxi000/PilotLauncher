@@ -20,6 +20,7 @@ import {
 } from '../store'
 import { loadSkin, resolveSkin, skinError, skinLoading } from '../skin'
 import { motion } from '../motion'
+import { SKIN_ACTION_GROUPS, type SkinActionId } from '../skinActions'
 
 // three.js 体积较大，打开面板时才加载
 const SkinViewer3D = defineAsyncComponent(() => import('./SkinViewer3D.vue'))
@@ -54,10 +55,32 @@ const panelStyle = computed(() => ({
 // 3D 预览在展开动画结束后再创建，避免创建 WebGL 时卡住动画
 const showViewer = ref(false)
 const viewerFailed = ref(false)
-const viewer = ref<{ wave: () => void; walk: () => void } | null>(null)
+const viewer = ref<{ wave: () => void; walk: () => void; act: (id: SkinActionId) => void } | null>(null)
+
+// “动作”菜单：按三类分组列出动作，点外面或按 Esc 关闭
+const actMenu = ref(false)
+const actWrap = ref<HTMLElement | null>(null)
+function onOutside(e: PointerEvent) {
+  if (actWrap.value && !actWrap.value.contains(e.target as Node)) actMenu.value = false
+}
+watch(actMenu, (open) => {
+  if (open) window.addEventListener('pointerdown', onOutside, true)
+  else window.removeEventListener('pointerdown', onOutside, true)
+})
+watch(animated, (on) => {
+  if (!on) actMenu.value = false
+})
+function doAction(id: SkinActionId) {
+  actMenu.value = false
+  viewer.value?.act(id)
+}
 
 function onKey(e: KeyboardEvent) {
   if (e.key !== 'Escape') return
+  if (actMenu.value) {
+    actMenu.value = false
+    return
+  }
   if (adding.value) {
     adding.value = false
     return
@@ -82,12 +105,14 @@ watch(
       window.removeEventListener('resize', layout)
       showViewer.value = false
       confirmId.value = null
+      actMenu.value = false
     }
   },
 )
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKey)
   window.removeEventListener('resize', layout)
+  window.removeEventListener('pointerdown', onOutside, true)
 })
 
 function afterEnter() {
@@ -275,7 +300,15 @@ async function login(profileId?: string) {
               <span v-if="viewerFailed" class="faint small">这台电脑不支持 3D 预览</span>
             </div>
           </div>
-          <div class="stage-info">
+          <div ref="actWrap" class="stage-info">
+            <div v-if="actMenu && animated && showViewer && !viewerFailed" class="act-menu glass glass-strong" role="menu">
+              <div v-for="g in SKIN_ACTION_GROUPS" :key="g.label" class="act-group">
+                <div class="act-label faint">{{ g.label }}</div>
+                <div class="act-items">
+                  <button v-for="a in g.actions" :key="a.id" class="mi" role="menuitem" @click="doAction(a.id)">{{ a.label }}</button>
+                </div>
+              </div>
+            </div>
             <Transition name="swap" mode="out-in">
               <div :key="current?.id ?? 'none'" class="who">
                 <div class="who-name ellipsis">{{ current?.name ?? '还没有账户' }}</div>
@@ -290,8 +323,16 @@ async function login(profileId?: string) {
                 <template v-else>{{ skin.custom ? (current?.kind === 'microsoft' ? '皮肤来自 Minecraft 官方档案' : '皮肤来自认证服务器') : '默认形象（启动器占位，非官方皮肤）' }}</template>
               </span>
               <span class="spacer" />
-              <button v-if="animated && showViewer && !viewerFailed" class="btn ghost sm" title="打个招呼" @click="viewer?.wave()">挥手</button>
-              <button v-if="animated && showViewer && !viewerFailed" class="btn ghost sm" title="走两步" @click="viewer?.walk()">走两步</button>
+              <button
+                v-if="showViewer && !viewerFailed"
+                class="btn ghost sm"
+                :disabled="!animated"
+                :title="animated ? '让角色做个动作' : '界面动画已关闭'"
+                :aria-expanded="actMenu"
+                @click="actMenu = !actMenu"
+              >
+                动作 <Icon name="chevronDown" :size="14" />
+              </button>
               <button
                 v-if="current?.kind === 'yggdrasil'"
                 class="btn ghost sm icon"
@@ -577,6 +618,44 @@ html[data-theme='dark'] .stage-floor {
   width: 12px;
   height: 12px;
   border-width: 2px;
+}
+/* “动作”菜单：与联机页的 ⋮ 菜单同一套玻璃样式，从信息栏上方弹出 */
+.stage-info {
+  position: relative;
+}
+.act-menu {
+  --radius: 16px;
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(100% + 6px);
+  z-index: 5;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.act-label {
+  padding: 0 6px 2px;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+.act-items {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+}
+.mi {
+  padding: 6px 10px;
+  border: none;
+  border-radius: 11px;
+  background: transparent;
+  cursor: pointer;
+  font-size: 13px;
+  color: var(--text);
+}
+.mi:hover {
+  background: var(--glass-bg-hover);
 }
 
 /* ───── 右侧 ───── */

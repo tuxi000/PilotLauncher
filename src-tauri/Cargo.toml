@@ -1,6 +1,6 @@
 [package]
 name = "pilot-launcher"
-version = "0.5.0"
+version = "1.0.0"
 description = "PilotLauncher - 液态玻璃风格的 Minecraft 启动器"
 authors = ["PilotLauncher Contributors"]
 license = "MIT"

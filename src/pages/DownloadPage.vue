@@ -179,97 +179,104 @@ const tabs = computed<{ value: DownloadTab; label: string }[]>(() => [
       <Segmented v-model="store.downloadTab" :options="tabs" />
     </header>
 
-    <!-- 版本列表 -->
-    <div v-if="store.downloadTab === 'versions'" class="content">
-      <div class="toolbar">
-        <Segmented
-          v-model="filter"
-          :options="[
-            { value: 'release', label: `正式版 ${counts.release || ''}`, icon: 'grass_block' },
-            { value: 'snapshot', label: `快照 ${counts.snapshot || ''}`, icon: 'command_block' },
-            { value: 'old', label: `远古版本 ${counts.old || ''}`, icon: 'cobblestone' },
-            { value: 'april', label: `愚人节 ${counts.april || ''}`, icon: 'gold_block', title: '每年 4 月 1 日发布的玩笑版本，不支持模组加载器' },
-          ]"
-        />
-        <div class="search">
-          <Icon name="search" :size="16" class="faint" />
-          <input v-model="keyword" class="input" placeholder="搜索版本号，如 1.20.1" />
-        </div>
-        <button class="btn icon" title="刷新" :disabled="loading" @click="load(true)">
-          <span v-if="loading" class="spinner" />
-          <Icon v-else name="refresh" :size="18" />
-        </button>
-      </div>
-
-      <div v-if="loadError" class="glass card error-card">
-        <Icon name="alert" />
-        <span>{{ loadError }}</span>
-        <button class="btn sm" @click="load(true)">重试</button>
-      </div>
-
-      <div class="list stagger">
-        <div v-if="loading && !manifest" class="empty"><span class="spinner" />正在获取版本列表…</div>
-        <div v-else-if="manifest && versions.length === 0 && offline.length === 0" class="empty">没有匹配的版本</div>
-        <div v-for="v in versions" :key="v.id" class="ver glass-lite lift">
-          <InstanceIcon :icon="versionIcon(typeOf(v))" :size="40" />
-          <div class="ver-info">
-            <div class="ver-id">
-              {{ v.id }}
-              <span v-if="v.id === manifest?.latest.release" class="badge success">最新正式版</span>
-              <span v-else-if="v.id === manifest?.latest.snapshot" class="badge warning">最新快照</span>
+    <!-- 内容区：切换标签时新内容轻微位移 + 缩放淡入（弹性曲线），旧内容绝对定位后快速淡出，不会和新内容一起撑开布局 -->
+    <div class="stage">
+      <!-- 版本列表 / 任务 -->
+      <Transition name="dl-swap">
+        <div v-if="store.downloadTab === 'versions'" key="versions" class="content">
+          <div class="toolbar">
+            <Segmented
+              v-model="filter"
+              :options="[
+                { value: 'release', label: `正式版 ${counts.release || ''}`, icon: 'grass_block' },
+                { value: 'snapshot', label: `快照 ${counts.snapshot || ''}`, icon: 'command_block' },
+                { value: 'old', label: `远古版本 ${counts.old || ''}`, icon: 'cobblestone' },
+                { value: 'april', label: `愚人节 ${counts.april || ''}`, icon: 'gold_block', title: '每年 4 月 1 日发布的玩笑版本，不支持模组加载器' },
+              ]"
+            />
+            <div class="search">
+              <Icon name="search" :size="16" class="faint" />
+              <input v-model="keyword" class="input" placeholder="搜索版本号，如 1.20.1" />
             </div>
-            <div class="faint ver-sub">{{ subtitle(v) }}</div>
+            <button class="btn icon" title="刷新" :disabled="loading" @click="load(true)">
+              <span v-if="loading" class="spinner" />
+              <Icon v-else name="refresh" :size="18" />
+            </button>
           </div>
-          <button class="btn sm primary" @click="openInstall(v)"><Icon name="download" :size="15" /> 安装</button>
-        </div>
-        <!-- 官方未提供下载的早期愚人节版本：灰色条目，点击打开 Minecraft Wiki 介绍页 -->
-        <div
-          v-for="o in offline"
-          :key="`offline-${o.id}`"
-          class="ver glass-lite offline"
-          role="link"
-          tabindex="0"
-          :title="`官方未提供下载，点击在浏览器中打开 Minecraft Wiki：${o.wiki}`"
-          @click="openWiki(o)"
-          @keydown.enter="openWiki(o)"
-        >
-          <InstanceIcon icon="gold_block" :size="40" />
-          <div class="ver-info">
-            <div class="ver-id">
-              {{ o.id }}
-              <span class="badge">官方未提供下载</span>
+
+          <div v-if="loadError" class="glass card error-card">
+            <Icon name="alert" />
+            <span>{{ loadError }}</span>
+            <button class="btn sm" @click="load(true)">重试</button>
+          </div>
+
+          <div class="list stagger">
+            <div v-if="loading && !manifest" class="empty"><span class="spinner" />正在获取版本列表…</div>
+            <div v-else-if="manifest && versions.length === 0 && offline.length === 0" class="empty">没有匹配的版本</div>
+            <div v-for="v in versions" :key="v.id" class="ver glass-lite lift">
+              <InstanceIcon :icon="versionIcon(typeOf(v))" :size="40" />
+              <div class="ver-info">
+                <div class="ver-id">
+                  {{ v.id }}
+                  <span v-if="v.id === manifest?.latest.release" class="badge success">最新正式版</span>
+                  <span v-else-if="v.id === manifest?.latest.snapshot" class="badge warning">最新快照</span>
+                </div>
+                <div class="faint ver-sub">{{ subtitle(v) }}</div>
+              </div>
+              <button class="btn sm primary" @click="openInstall(v)"><Icon name="download" :size="15" /> 安装</button>
             </div>
-            <div class="faint ver-sub">愚人节版本 · {{ o.name }} · 发布于 {{ formatDate(o.releaseTime) }}</div>
+            <!-- 官方未提供下载的早期愚人节版本：灰色条目，点击打开 Minecraft Wiki 介绍页 -->
+            <div
+              v-for="o in offline"
+              :key="`offline-${o.id}`"
+              class="ver glass-lite offline"
+              role="link"
+              tabindex="0"
+              :title="`官方未提供下载，点击在浏览器中打开 Minecraft Wiki：${o.wiki}`"
+              @click="openWiki(o)"
+              @keydown.enter="openWiki(o)"
+            >
+              <InstanceIcon icon="gold_block" :size="40" />
+              <div class="ver-info">
+                <div class="ver-id">
+                  {{ o.id }}
+                  <span class="badge">官方未提供下载</span>
+                </div>
+                <div class="faint ver-sub">愚人节版本 · {{ o.name }} · 发布于 {{ formatDate(o.releaseTime) }}</div>
+              </div>
+              <span class="btn sm ghost wiki"><Icon name="external" :size="15" /> Wiki</span>
+            </div>
           </div>
-          <span class="btn sm ghost wiki"><Icon name="external" :size="15" /> Wiki</span>
         </div>
-      </div>
-    </div>
 
-    <!-- 任务 -->
-    <div v-else-if="store.downloadTab === 'tasks'" class="content">
-      <div class="toolbar">
-        <span class="muted">安装、补全文件、Java 运行时下载的进度都会显示在这里</span>
-        <span class="spacer" />
-        <button class="btn sm" @click="clearFinished"><Icon name="trash" :size="15" /> 清除已结束</button>
-      </div>
-      <div class="list tasks">
-        <div v-if="taskList.length === 0" class="empty">
-          <Icon name="download" :size="34" />
-          暂无任务
+        <!-- 任务 -->
+        <div v-else-if="store.downloadTab === 'tasks'" key="tasks" class="content">
+          <div class="toolbar">
+            <span class="muted">安装、补全文件、Java 运行时下载的进度都会显示在这里</span>
+            <span class="spacer" />
+            <button class="btn sm" @click="clearFinished"><Icon name="trash" :size="15" /> 清除已结束</button>
+          </div>
+          <div class="list tasks">
+            <div v-if="taskList.length === 0" class="empty">
+              <Icon name="download" :size="34" />
+              暂无任务
+            </div>
+            <TransitionGroup name="list">
+              <TaskCard v-for="(t, idx) in taskList" :key="t.id" :task="t" :style="{ '--i': idx }" />
+            </TransitionGroup>
+          </div>
         </div>
-        <TransitionGroup name="list">
-          <TaskCard v-for="(t, idx) in taskList" :key="t.id" :task="t" :style="{ '--i': idx }" />
-        </TransitionGroup>
+      </Transition>
+
+      <!-- 社区资源：每个标签保留自己的搜索状态（KeepAlive 放在条件块外，切到“游戏版本 / 任务”也不丢失）；
+           Transition 包在 KeepAlive 外，切换分类时对缓存的 CommunityBrowser 同样生效 -->
+      <div v-show="isCommunity" class="content">
+        <Transition name="dl-swap">
+          <KeepAlive>
+            <CommunityBrowser v-if="isCommunity" :key="store.downloadTab" :kind="store.downloadTab as ResourceKind" />
+          </KeepAlive>
+        </Transition>
       </div>
-    </div>
-
-
-    <!-- 社区资源：每个标签保留自己的搜索状态（KeepAlive 放在条件块外，切到“游戏版本 / 任务”也不丢失） -->
-    <div v-show="isCommunity" class="content">
-      <KeepAlive>
-        <CommunityBrowser v-if="isCommunity" :key="store.downloadTab" :kind="store.downloadTab as ResourceKind" />
-      </KeepAlive>
     </div>
 
     <GlassDialog :open="!!target" :title="`安装 ${target?.id ?? ''}`" :width="640" @close="target = null">
@@ -321,12 +328,37 @@ const tabs = computed<{ value: DownloadTab; label: string }[]>(() => [
 .page-head h2 {
   font-size: 24px;
 }
+.stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
 .content {
+  position: relative;
   flex: 1;
   min-height: 0;
   display: flex;
   flex-direction: column;
   gap: 12px;
+}
+/* 内容区切换：与顶部 Segmented 的弹性风格一致；离开的内容脱离文档流，只做快速淡出 */
+.dl-swap-enter-active {
+  transition: opacity 0.3s var(--ease-out), transform 0.42s var(--spring);
+}
+.dl-swap-leave-active {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  transition: opacity 0.12s ease;
+}
+.dl-swap-enter-from {
+  opacity: 0;
+  transform: translateY(10px) scale(0.985);
+}
+.dl-swap-leave-to {
+  opacity: 0;
 }
 .toolbar {
   display: flex;

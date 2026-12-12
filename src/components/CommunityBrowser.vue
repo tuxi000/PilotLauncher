@@ -21,7 +21,7 @@ import {
   type SearchPlatform,
   type SortKey,
 } from '../api'
-import { store, currentInstance, requestImport } from '../store'
+import { store, currentInstance, requestImport, toastError } from '../store'
 
 const props = defineProps<{ kind: ResourceKind }>()
 
@@ -221,6 +221,11 @@ function importLocal() {
   if (props.kind === 'world') requestImport('world', targetInst.value?.name ?? null)
   else requestImport('modpack')
 }
+
+/** 地图标签页：在系统浏览器里打开 Minecraft Maps（该站没有公开 API，不抓取网页；下载的 zip 拖进窗口即可导入） */
+function openMinecraftMaps() {
+  api.openUrl('https://www.minecraftmaps.com/').catch(toastError)
+}
 </script>
 
 <template>
@@ -245,6 +250,13 @@ function importLocal() {
       <button v-if="kind === 'modpack' || kind === 'world'" class="btn sm" @click="importLocal">
         <Icon name="upload" :size="15" /> {{ kind === 'world' ? '导入本地地图' : '导入本地整合包' }}
       </button>
+    </div>
+
+    <div v-if="isWorld" class="maps-entry">
+      <button class="btn sm" @click="openMinecraftMaps">
+        <Icon name="external" :size="15" /> 在 Minecraft Maps 上找地图
+      </button>
+      <span class="faint">下载的地图 zip 直接拖进启动器窗口，即可导入到实例存档</span>
     </div>
 
     <div class="filters">
@@ -350,6 +362,13 @@ function importLocal() {
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
+}
+.maps-entry {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-size: 12px;
 }
 .search {
   position: relative;

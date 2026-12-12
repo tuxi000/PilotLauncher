@@ -4,6 +4,7 @@ import { ref, onMounted, onUnmounted } from 'vue'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import Icon from './Icon.vue'
 import { store, runningTaskCount } from '../store'
+import appLogo from '../assets/app-logo.png'
 
 const win = getCurrentWindow()
 const maximized = ref(false)
@@ -30,23 +31,13 @@ onUnmounted(() => unlisten?.())
 const minimize = () => win.minimize()
 const toggleMax = () => win.toggleMaximize()
 const close = () => win.close()
-
-const titles: Record<string, string> = {
-  home: '首页',
-  download: '下载',
-  instances: '实例',
-  multiplayer: '联机',
-  settings: '设置',
-}
 </script>
 
 <template>
   <header class="titlebar" data-tauri-drag-region>
     <div class="brand" data-tauri-drag-region>
-      <span class="logo" data-tauri-drag-region />
+      <img class="logo" :src="appLogo" alt="" draggable="false" data-tauri-drag-region />
       <span class="name" data-tauri-drag-region>PilotLauncher</span>
-      <span class="sep" data-tauri-drag-region>·</span>
-      <span class="page" data-tauri-drag-region>{{ titles[store.page] }}</span>
     </div>
     <div class="drag" data-tauri-drag-region />
     <button
@@ -88,19 +79,15 @@ const titles: Record<string, string> = {
   font-size: 13px;
 }
 .logo {
+  display: block;
   width: 18px;
   height: 18px;
-  border-radius: 6px;
-  background: linear-gradient(135deg, #36a3ff, #6a5cff);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.6), 0 2px 6px rgba(70, 100, 255, 0.4);
+  border-radius: 5px;
+  object-fit: contain;
 }
 .name {
   font-weight: 650;
   letter-spacing: 0.01em;
-}
-.sep,
-.page {
-  color: var(--text-2);
 }
 .drag {
   flex: 1;

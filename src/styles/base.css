@@ -71,9 +71,9 @@ html[data-theme='dark'] {
 }
 
 /* 强调色随背景配色微调（设置 → 外观 → 背景配色；html[data-palette] 由 theme.ts 设置）。
- * 两个颜色的亮度与默认蓝 #0a84ff 相当：白字按钮的对比度 3.7（默认蓝 3.65），
- * 作为文字放在深色底 #15171e 上的对比度 4.8（默认蓝 4.9），所以按钮与链接的可读性不变。
- * 这两条写在深色主题之后，深浅色共用同一个强调色（与默认蓝一致）。 */
+ * 每个颜色的亮度都与默认蓝 #0a84ff 相当：白字按钮的对比度约 3.7～3.9（默认蓝 3.65），
+ * 作为文字放在深色底 #15171e 上的对比度约 4.6～4.8（默认蓝 4.9），所以按钮与链接的可读性不变。
+ * 这些规则写在深色主题之后，深浅色共用同一个强调色（与默认蓝一致）。 */
 html[data-palette='mint'] {
   --accent: #0d9488;
   --accent-2: #0891b2;
@@ -81,6 +81,23 @@ html[data-palette='mint'] {
 html[data-palette='coral'] {
   --accent: #e05a33;
   --accent-2: #ec6a8c;
+}
+/* 暮紫 #b455e6：白字 3.9 / 深底 4.6；琥珀 #c17208：3.7 / 4.8；樱粉 #e3478c：3.8 / 4.7；石墨 #7b8494：3.8 / 4.8 */
+html[data-palette='dusk'] {
+  --accent: #b455e6;
+  --accent-2: #d946ef;
+}
+html[data-palette='amber'] {
+  --accent: #c17208;
+  --accent-2: #e39b16;
+}
+html[data-palette='sakura'] {
+  --accent: #e3478c;
+  --accent-2: #f472b6;
+}
+html[data-palette='graphite'] {
+  --accent: #7b8494;
+  --accent-2: #a1a9b5;
 }
 
 /* ───────── 基础 ───────── */

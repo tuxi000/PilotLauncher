@@ -82,8 +82,6 @@ export const store = reactive({
   backgroundUrl: null as string | null,
   /** 联机（EasyTier）的状态，由 multiplayer-state 事件更新 */
   multiplayer: null as MultiplayerView | null,
-  /** 每次自增一次,App.vue watch 到变化后重新挂载一次 SplashScreen(“预览开场动画”用) */
-  splashPreviewSeq: 0,
 })
 
 let toastSeq = 0
@@ -98,11 +96,6 @@ export function toast(text: string, kind: Toast['kind'] = 'info', ms = 3600) {
 
 export function toastError(e: unknown) {
   toast(errMsg(e), 'error', 6000)
-}
-
-/** 设置页“预览开场动画”按钮:开场动画现在每次启动都会播,这里只是让用户能在当前会话里再看一遍 */
-export function previewSplash() {
-  store.splashPreviewSeq++
 }
 
 export const currentInstance = computed<InstanceView | null>(() => {

@@ -1,8 +1,10 @@
 <script setup lang="ts">
-// 更多页:帮助链接、自定义下载文件、反馈入口。液态玻璃风格,和设置页用同一套卡片/分组样式。
+// 更多页:帮助链接、知识库、自定义下载文件、反馈入口。液态玻璃风格,和设置页用同一套卡片/分组样式。
 import { computed, ref, watch } from 'vue'
 import Icon from '../components/Icon.vue'
 import GlassSelect from '../components/GlassSelect.vue'
+import GlassDialog from '../components/GlassDialog.vue'
+import { KNOWLEDGE, type KnowledgeArticle } from '../knowledge'
 import type { SelectOption } from '../selectOption'
 import {
   api,
@@ -30,16 +32,10 @@ const HELP_LINKS: HelpLink[] = [
     url: 'https://zh.minecraft.wiki/',
   },
   {
-    icon: 'log',
-    title: 'HMCL 使用与常见问题',
-    desc: '另一个启动器的 Wiki,很多启动失败/崩溃的排查思路也适用',
-    url: 'https://github.com/HMCL-dev/HMCL/wiki',
-  },
-  {
-    icon: 'log',
-    title: 'PCL 使用与常见问题',
-    desc: '同类启动器 PCL(Plain Craft Launcher)的说明与问答',
-    url: 'https://github.com/Meloong-Git/PCL/wiki',
+    icon: 'puzzle',
+    title: 'MC 百科(mcmod.cn)',
+    desc: '模组与整合包的中文资料库:模组介绍、前置、教程',
+    url: 'https://www.mcmod.cn/',
   },
   {
     icon: 'package',
@@ -51,6 +47,15 @@ const HELP_LINKS: HelpLink[] = [
 
 function openHelp(url: string) {
   api.openUrl(url).catch(toastError)
+}
+
+// ───── 知识库(本地文章,不联网) ─────
+
+const article = ref<KnowledgeArticle | null>(null)
+const articleOpen = ref(false)
+function openArticle(a: KnowledgeArticle) {
+  article.value = a
+  articleOpen.value = true
 }
 
 // ───── 自定义下载文件 ─────
@@ -160,6 +165,23 @@ function openFeedback() {
         </div>
       </div>
 
+      <!-- 知识库 -->
+      <div class="glass card group">
+        <h3 class="section-title"><Icon name="layers" /> 知识库</h3>
+        <div v-for="c in KNOWLEDGE" :key="c.id" class="kb-cat">
+          <div class="kb-cat-title"><Icon :name="c.icon" :size="16" /> {{ c.title }}</div>
+          <div class="links-grid">
+            <button v-for="a in c.articles" :key="a.id" class="link-card glass-lite lift" @click="openArticle(a)">
+              <span class="lc-text">
+                <span class="lc-title">{{ a.title }}</span>
+                <span class="faint lc-desc">{{ a.summary }}</span>
+              </span>
+              <Icon name="chevron" :size="15" class="faint lc-go" />
+            </button>
+          </div>
+        </div>
+      </div>
+
       <!-- 自定义下载文件 -->
       <div class="glass card group">
         <h3 class="section-title"><Icon name="download" /> 自定义下载文件</h3>
@@ -222,6 +244,18 @@ function openFeedback() {
         </button>
       </div>
     </div>
+
+    <GlassDialog :open="articleOpen" :title="article?.title ?? ''" :width="620" @close="articleOpen = false">
+      <div v-if="article" class="kb-article">
+        <template v-for="(b, i) in article.body" :key="i">
+          <h4 v-if="b.h">{{ b.h }}</h4>
+          <p v-if="b.p">{{ b.p }}</p>
+          <ul v-if="b.list">
+            <li v-for="(item, k) in b.list" :key="k">{{ item }}</li>
+          </ul>
+        </template>
+      </div>
+    </GlassDialog>
   </section>
 </template>
 
@@ -331,5 +365,39 @@ function openFeedback() {
 .submit-row {
   display: flex;
   align-items: center;
+}
+.kb-cat {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.kb-cat-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+.kb-article {
+  font-size: 13px;
+  line-height: 1.7;
+}
+.kb-article h4 {
+  font-size: 14px;
+  margin: 14px 0 4px;
+}
+.kb-article h4:first-child {
+  margin-top: 0;
+}
+.kb-article p {
+  margin: 0 0 6px;
+}
+.kb-article ul {
+  margin: 0 0 6px;
+  padding-left: 18px;
+}
+.kb-article li + li {
+  margin-top: 3px;
 }
 </style>

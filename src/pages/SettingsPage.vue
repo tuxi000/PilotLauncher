@@ -14,6 +14,7 @@ import {
   errMsg,
   formatBytes,
   type BackgroundPalette,
+  type BackgroundStyle,
   type CleanupCategoryId,
   type CleanupResult,
   type CleanupScan,
@@ -21,8 +22,9 @@ import {
   type MemoryStatus,
   type Settings,
 } from '../api'
-import { store, saveSettings, toast, toastError, checkForUpdateNow, previewSplash } from '../store'
+import { store, saveSettings, toast, toastError, checkForUpdateNow } from '../store'
 import { renderBody } from '../markdown'
+import { EASYTIER_LICENSE_URL, EASYTIER_URL } from '../multiplayer'
 
 const s = computed(() => store.settings)
 const sys = computed(() => store.sys)
@@ -55,12 +57,27 @@ function setRunRevealDelay(v: number) {
   set('runningStateDelaySecs', n)
 }
 
-/** 内置背景的三套配色（色卡里直接渲染缩小的静态背景，所见即所得，自动跟随深浅色） */
+/** 内置背景的七种配色（色卡里直接渲染缩小的静态背景，所见即所得，自动跟随深浅色） */
 const PALETTES: { value: BackgroundPalette; label: string; desc: string }[] = [
   { value: 'blue', label: '蓝紫', desc: '冷静、现代' },
   { value: 'mint', label: '薄荷', desc: '清新' },
   { value: 'coral', label: '珊瑚', desc: '温暖' },
+  { value: 'dusk', label: '暮紫', desc: '深邃' },
+  { value: 'amber', label: '琥珀', desc: '明亮' },
+  { value: 'sakura', label: '樱粉', desc: '柔和' },
+  { value: 'graphite', label: '石墨', desc: '中性' },
 ]
+
+/** 内置背景的三种构图（每种配色共用，按当前配色预览） */
+const STYLES: { value: BackgroundStyle; label: string }[] = [
+  { value: 0, label: '光晕波浪' },
+  { value: 1, label: '柔光渐变' },
+  { value: 2, label: '细线几何' },
+]
+
+const openUrl = (url: string) => {
+  api.openUrl(url).catch(toastError)
+}
 
 // 滑块拖动时先本地更新，松手再保存，避免频繁写盘
 const concurrency = ref(32)
@@ -229,9 +246,6 @@ const componentsDetails = computed(
         <div class="item">
           <div class="label">
             <div>下载源</div>
-            <div class="faint">
-              游戏文件、Java、加载器。BMCLAPI 由 bangbang93 提供，国内更快；“官方优先”指官方失败时自动换 BMCLAPI（OptiFine 固定使用 BMCLAPI）
-            </div>
           </div>
           <Segmented
             :model-value="s.downloadSource"
@@ -246,9 +260,6 @@ const componentsDetails = computed(
         <div class="item">
           <div class="label">
             <div>社区资源源</div>
-            <div class="faint">
-              Modrinth / CurseForge 的接口与文件，镜像为 MCIM（mod.mcimirror.top）；“官方优先”指官方失败时自动换 MCIM
-            </div>
           </div>
           <Segmented
             :model-value="s.communitySource"
@@ -410,10 +421,6 @@ const componentsDetails = computed(
         </div>
         <div class="field">
           <label>运行中状态延迟显示（秒）</label>
-          <div class="faint">
-            游戏进程启动后，界面会继续显示“启动中”这段时间，更贴近游戏窗口实际弹出的时间，避免“显示运行中但窗口还没出现”的奇怪感觉。
-            填 0 表示不延迟，进程启动后立刻显示“运行中”；电脑配置较低、加载较慢可以调大一些。
-          </div>
           <input
             v-model.number="runRevealDelay"
             class="input"
@@ -444,7 +451,6 @@ const componentsDetails = computed(
         <div class="item">
           <div class="label">
             <div>窗口材质</div>
-            <div class="faint">Windows 11 的 Mica / Acrylic 背景</div>
           </div>
           <Segmented
             :model-value="s.windowEffect"
@@ -460,17 +466,12 @@ const componentsDetails = computed(
         <div class="item">
           <div class="label">
             <div>液态玻璃折射</div>
-            <div class="faint">SVG 位移贴图模拟边缘折射；性能较弱的设备可关闭</div>
           </div>
           <GlassSwitch :model-value="s.glassRefraction" @update:model-value="set('glassRefraction', $event)" />
         </div>
         <div class="item column">
           <div class="label">
             <div>背景配色</div>
-            <div class="faint">
-              内置的简约渐变背景，浅色 / 深色版本跟随主题自动切换；强调色也会随之微调。
-              <template v-if="s.backgroundImage">当前使用自定义背景图，清空后才会显示内置背景。</template>
-            </div>
           </div>
           <div class="swatches" role="radiogroup" aria-label="背景配色">
             <button
@@ -483,7 +484,7 @@ const componentsDetails = computed(
               @click="set('backgroundPalette', p.value)"
             >
               <span class="sw-prev">
-                <AmbientBackground :palette="p.value" :animated="false" />
+                <AmbientBackground :palette="p.value" :variant="s.backgroundStyle ?? 0" :animated="false" />
               </span>
               <span class="sw-text">
                 <span class="sw-name">{{ p.label }}</span>
@@ -493,29 +494,44 @@ const componentsDetails = computed(
             </button>
           </div>
         </div>
+        <div class="item column">
+          <div class="label">
+            <div>背景样式</div>
+          </div>
+          <div class="swatches" role="radiogroup" aria-label="背景样式">
+            <button
+              v-for="st in STYLES"
+              :key="st.value"
+              class="swatch glass-lite"
+              :class="{ active: (s.backgroundStyle ?? 0) === st.value }"
+              role="radio"
+              :aria-checked="(s.backgroundStyle ?? 0) === st.value"
+              @click="set('backgroundStyle', st.value)"
+            >
+              <span class="sw-prev">
+                <AmbientBackground :palette="s.backgroundPalette" :variant="st.value" :animated="false" />
+              </span>
+              <span class="sw-text">
+                <span class="sw-name">{{ st.label }}</span>
+              </span>
+              <span class="sw-check"><Icon v-if="(s.backgroundStyle ?? 0) === st.value" name="check" :size="13" :stroke="2.6" /></span>
+            </button>
+          </div>
+        </div>
         <div class="item">
           <div class="label">
             <div>背景动画</div>
-            <div class="faint">内置背景轻微、缓慢地流动（一个周期约 50 秒，只在首页播放）；系统开启“减少动画”时自动停止</div>
           </div>
           <GlassSwitch :model-value="s.backgroundAnimation" @update:model-value="set('backgroundAnimation', $event)" />
         </div>
         <div class="item">
           <div class="label">
             <div>界面动画</div>
-            <div class="faint">页面切换、列表入场、启动按钮、弹窗弹出等动效。关闭后只保留加载指示；系统开启“减少动画”时也会自动关闭</div>
           </div>
           <GlassSwitch :model-value="s.uiAnimation ?? true" @update:model-value="set('uiAnimation', $event)" />
         </div>
-        <div class="item">
-          <div class="label">
-            <div>开场动画</div>
-            <div class="faint">每次启动都会完整播放一遍，不受上面的“界面动画”开关和系统“减少动画”设置影响。点这个按钮可以在当前窗口里立刻预览一遍，不用重启</div>
-          </div>
-          <button class="btn sm" @click="previewSplash">预览开场动画</button>
-        </div>
         <div class="field">
-          <label>自定义背景图（本地图片路径，优先于内置背景；留空使用内置背景）</label>
+          <label>自定义背景图</label>
           <div class="row">
             <input v-model="bgPath" class="input" placeholder="D:\Pictures\wallpaper.jpg" @keydown.enter="set('backgroundImage', bgPath.trim() || null)" />
             <button class="btn sm" @click="set('backgroundImage', bgPath.trim() || null)">应用</button>
@@ -649,36 +665,10 @@ const componentsDetails = computed(
             <span class="mono ellipsis sel">{{ sys?.gameDir }}</span>
             <button class="btn ghost sm icon" @click="open(sys?.gameDir)"><Icon name="folder" :size="15" /></button>
           </div>
-          <div class="row">
-            <span class="faint">CurseForge Key</span>
-            <span :class="sys?.curseforgeConfigured ? 'badge success' : 'badge'">
-              {{ sys?.curseforgeConfigured ? `已从 ${sys?.localConfigPath} 读取` : '未配置：只能使用 Modrinth（见 config.local.example.json）' }}
-            </span>
-          </div>
-          <div class="row">
-            <span class="faint">微软登录 Client ID</span>
-            <span :class="sys?.msaConfigured ? 'badge success' : 'badge'">
-              {{ sys?.msaConfigured ? '已配置' : '未配置：账户面板里的“微软账户”暂不可用' }}
-            </span>
-          </div>
-          <div class="row">
-            <span class="faint">账户令牌存储</span>
-            <span :class="sys?.secureStorageAvailable ? 'badge success' : 'badge warning'">
-              {{ sys?.secureStorageAvailable ? '已加密存储在 Windows 凭据管理器' : '当前账户令牌未加密存储（明文存在 accounts.json）' }}
-            </span>
-          </div>
+          <p class="intro">PilotLauncher 是独立开发的开源 Minecraft Java 版启动器，与 Mojang Studios / Microsoft 无关。</p>
           <p class="faint credit">
-            设计思路参考 PCL（Plain Craft Launcher）、HMCL 与 LauncherX；下载镜像由 BMCLAPI 提供，社区资源镜像由 MCIM 提供；外置登录基于 authlib-injector。
-            联机网络由 EasyTier（LGPL-3.0）提供，启动器下载并运行未修改的官方程序。
-            本项目与 Mojang / Microsoft 无关。
+            联机网络由 <a href="#" @click.prevent="openUrl(EASYTIER_URL)">EasyTier</a>（<a href="#" @click.prevent="openUrl(EASYTIER_LICENSE_URL)">LGPL-3.0</a>）提供，使用未修改的官方程序。
           </p>
-          <div class="row links">
-            <button class="btn sm" @click="api.openUrl('https://github.com/Meloong-Git/PCL')"><Icon name="globe" :size="15" /> PCL</button>
-            <button class="btn sm" @click="api.openUrl('https://bmclapidoc.bangbang93.com/')"><Icon name="globe" :size="15" /> BMCLAPI</button>
-            <button class="btn sm" @click="api.openUrl('https://github.com/yushijinhun/authlib-injector')"><Icon name="globe" :size="15" /> authlib-injector</button>
-            <button class="btn sm" @click="api.openUrl('https://www.mcimirror.top')"><Icon name="globe" :size="15" /> MCIM</button>
-            <button class="btn sm" @click="api.openUrl('https://github.com/EasyTier/EasyTier')"><Icon name="globe" :size="15" /> EasyTier</button>
-          </div>
         </div>
       </div>
     </div>
@@ -844,21 +834,27 @@ const componentsDetails = computed(
 .update-body :deep(ul) {
   padding-left: 18px;
 }
-.credit {
-  line-height: 1.7;
+.intro {
   margin: 4px 0 0;
+  line-height: 1.7;
 }
-.links {
-  flex-wrap: wrap;
-  gap: 8px;
+.credit {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.7;
+}
+.credit a {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 
 /* 背景配色色卡 */
 .swatches {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(124px, 1fr));
   gap: 10px;
-  max-width: 560px;
+  max-width: 920px;
 }
 .swatch {
   --radius: 16px;

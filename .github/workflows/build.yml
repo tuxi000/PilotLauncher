@@ -3,6 +3,7 @@
 #  - 推送 v* 标签（例如 v0.1.0）：额外创建一个 Release 草稿，附上免安装 exe 和 NSIS 安装包
 # CurseForge API Key 从仓库 Secrets 的 CURSEFORGE_API_KEY 读取，构建时内置进程序；
 # 未配置时程序照常构建，只是 CurseForge 不可用（Modrinth 不受影响）。
+# 微软登录的 Client ID 从 Secrets 的 PILOT_MSA_CLIENT_ID 读取，未配置时微软登录显示为禁用。
 name: Build
 
 on:
@@ -55,6 +56,7 @@ jobs:
       - name: Build
         env:
           PILOT_CURSEFORGE_API_KEY: ${{ secrets.CURSEFORGE_API_KEY }}
+          PILOT_MSA_CLIENT_ID: ${{ secrets.PILOT_MSA_CLIENT_ID }}
         run: npm run tauri -- build --bundles nsis
 
       - name: Collect artifacts

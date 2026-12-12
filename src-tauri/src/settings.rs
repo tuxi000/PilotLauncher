@@ -120,9 +120,12 @@ pub struct Settings {
     pub window_height: u32,
     /// 自定义首页背景图（本地图片路径）
     pub background_image: Option<String>,
-    /// 内置背景（未设置自定义背景图时显示）的配色：blue / mint / coral
+    /// 内置背景（未设置自定义背景图时显示）的配色：blue / mint / coral / dusk / amber / sakura / graphite
     #[serde(default = "default_background_palette")]
     pub background_palette: String,
+    /// 内置背景的构图：0 光晕波浪（原背景）/ 1 柔光渐变 / 2 细线几何；旧设置文件没有这个字段时为 0
+    #[serde(default)]
+    pub background_style: u32,
     /// 内置背景是否缓慢流动（系统开启“减少动画”时前端会自动停止）
     #[serde(default = "default_true")]
     pub background_animation: bool,
@@ -153,7 +156,10 @@ pub struct Settings {
 }
 
 /// 背景配色的合法取值
-pub const BACKGROUND_PALETTES: &[&str] = &["blue", "mint", "coral"];
+pub const BACKGROUND_PALETTES: &[&str] = &["blue", "mint", "coral", "dusk", "amber", "sakura", "graphite"];
+
+/// 内置背景构图的数量（background_style 取值 0..BACKGROUND_STYLES）
+pub const BACKGROUND_STYLES: u32 = 3;
 
 fn default_background_palette() -> String {
     "blue".into()
@@ -189,6 +195,7 @@ impl Default for Settings {
             window_height: 0,
             background_image: None,
             background_palette: default_background_palette(),
+            background_style: 0,
             background_animation: true,
             ui_animation: true,
             launcher_visibility: "keep".into(),
@@ -230,6 +237,9 @@ impl Settings {
         }
         if !BACKGROUND_PALETTES.contains(&self.background_palette.as_str()) {
             self.background_palette = default_background_palette();
+        }
+        if self.background_style >= BACKGROUND_STYLES {
+            self.background_style = 0;
         }
         // 延迟秒数做一个合理上限保护（避免被设成天文数字导致界面看起来“卡死”）；下限 0 由 u32 天然保证
         self.running_state_delay_secs = self.running_state_delay_secs.min(600);

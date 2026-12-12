@@ -6,8 +6,10 @@ export type DownloadSource = 'official' | 'bmclapi' | 'official_first'
 export type CommunitySource = 'official_first' | 'mirror_first' | 'official'
 export type ThemeMode = 'system' | 'light' | 'dark'
 export type WindowEffect = 'mica' | 'acrylic' | 'tabbed' | 'none'
-/** 内置背景配色：蓝紫 / 薄荷 / 珊瑚 */
-export type BackgroundPalette = 'blue' | 'mint' | 'coral'
+/** 内置背景配色：蓝紫 / 薄荷 / 珊瑚 / 暮紫 / 琥珀 / 樱粉 / 石墨 */
+export type BackgroundPalette = 'blue' | 'mint' | 'coral' | 'dusk' | 'amber' | 'sakura' | 'graphite'
+/** 内置背景构图：0 光晕波浪（原背景）/ 1 柔光渐变 / 2 细线几何 */
+export type BackgroundStyle = 0 | 1 | 2
 
 export interface Settings {
   downloadSource: DownloadSource
@@ -30,6 +32,8 @@ export interface Settings {
   backgroundImage: string | null
   /** 未设置自定义背景图时内置背景的配色（默认 blue） */
   backgroundPalette: BackgroundPalette
+  /** 内置背景的构图（默认 0 = 原来的光晕波浪背景） */
+  backgroundStyle: BackgroundStyle
   /** 内置背景是否缓慢流动（默认 true；系统开启“减少动画”时自动停止） */
   backgroundAnimation: boolean
   /** 界面动画（默认 true）：关闭后去掉页面切换、列表入场、启动按钮等非必要动效，只保留加载指示 */

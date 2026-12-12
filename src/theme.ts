@@ -34,7 +34,9 @@ export function applyRefraction(on: boolean) {
   document.documentElement.classList.toggle('refract', on)
 }
 
+const PALETTES: readonly BackgroundPalette[] = ['blue', 'mint', 'coral', 'dusk', 'amber', 'sakura', 'graphite']
+
 /** 背景配色：html[data-palette] 控制强调色的微调（base.css），内置背景本身由 AmbientBackground 按 prop 绘制 */
 export function applyPalette(p: BackgroundPalette | null | undefined) {
-  document.documentElement.dataset.palette = p === 'mint' || p === 'coral' ? p : 'blue'
+  document.documentElement.dataset.palette = p && PALETTES.includes(p) ? p : 'blue'
 }

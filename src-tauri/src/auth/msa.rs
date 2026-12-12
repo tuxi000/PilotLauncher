@@ -29,7 +29,7 @@ fn short(s: &str) -> String {
 // ───────────────────────────── 设备码流程 ─────────────────────────────
 
 #[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
+// 微软 / Minecraft 接口返回的是 snake_case 字段（device_code、access_token、expires_in…），不要加 camelCase 重命名
 pub struct DeviceCodeResponse {
     pub device_code: String,
     pub user_code: String,
@@ -62,7 +62,7 @@ pub async fn request_device_code(http: &reqwest::Client, client_id: &str) -> any
 }
 
 #[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
+// 微软 / Minecraft 接口返回的是 snake_case 字段（device_code、access_token、expires_in…），不要加 camelCase 重命名
 pub struct MsTokenResponse {
     pub access_token: String,
     #[serde(default)]
@@ -259,7 +259,7 @@ pub async fn xsts_authorize(http: &reqwest::Client, xbl_token: &str) -> anyhow::
 // ───────────────────────────── Minecraft Services ─────────────────────────────
 
 #[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
+// 微软 / Minecraft 接口返回的是 snake_case 字段（device_code、access_token、expires_in…），不要加 camelCase 重命名
 pub struct McLoginResponse {
     pub access_token: String,
     #[serde(default)]
