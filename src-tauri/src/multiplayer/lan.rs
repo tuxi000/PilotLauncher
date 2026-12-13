@@ -175,6 +175,9 @@ async fn serve_info(mut stream: tokio::net::TcpStream, body: String) -> std::io:
 struct HostInfo {
     #[serde(default)]
     world: Option<LanWorld>,
+    /// 房间名（邀请码里不带房间名，房客从这里读取）
+    #[serde(default)]
+    room: String,
 }
 
 /// 每 2 秒向房主查询一次房间信息
@@ -185,8 +188,8 @@ pub async fn guest_poller(core: Arc<Core>, gen: u64) {
         if !m.alive(gen) {
             return;
         }
-        let result: Option<Option<LanWorld>> = match m.http.get(&url).timeout(Duration::from_secs(3)).send().await {
-            Ok(resp) if resp.status().is_success() => resp.json::<HostInfo>().await.ok().map(|info| info.world),
+        let result: Option<(Option<LanWorld>, String)> = match m.http.get(&url).timeout(Duration::from_secs(3)).send().await {
+            Ok(resp) if resp.status().is_success() => resp.json::<HostInfo>().await.ok().map(|info| (info.world, info.room)),
             _ => None,
         };
         m.apply_guest_poll(&core, gen, result);

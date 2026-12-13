@@ -327,7 +327,7 @@ impl Manager {
     }
 
     /// 房客：处理一次查询结果（None 表示没连上房主），并按需开始 / 停止转发
-    pub(crate) fn apply_guest_poll(&self, core: &Core, gen: u64, result: Option<Option<LanWorld>>) {
+    pub(crate) fn apply_guest_poll(&self, core: &Core, gen: u64, result: Option<(Option<LanWorld>, String)>) {
         let mut changed = false;
         let mut start: Option<LanWorld> = None;
         let stop: Vec<JoinHandle<()>> = {
@@ -336,8 +336,18 @@ impl Manager {
                 return;
             }
             match result {
-                Some(world) => {
+                Some((world, room)) => {
                     g.host_fails = 0;
+                    // 邀请码里不带房间名，以房主告知的为准
+                    let room = room.trim().chars().take(invite::ROOM_NAME_MAX).collect::<String>();
+                    if !room.is_empty() {
+                        if let Some(s) = g.session.as_mut() {
+                            if s.name != room {
+                                s.name = room;
+                                changed = true;
+                            }
+                        }
+                    }
                     if !g.host_online {
                         g.host_online = true;
                         changed = true;
