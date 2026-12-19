@@ -5,7 +5,7 @@ pub mod source;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Context};
 use futures_util::StreamExt;
@@ -14,6 +14,13 @@ use tokio::io::AsyncWriteExt;
 
 use crate::tasks::TaskHandle;
 use crate::util::file_sha1;
+
+/// 龟速切换：某个候选地址连续这么久的平均速度低于阈值，就放弃它换下一个地址
+/// （前提是还有别的地址可以换——如果已经是最后一个候选，不会提前放弃，宁可耐心等）。
+/// 这针对的是"镜像没有彻底断线、只是卡得像蜗牛爬"的情况：原来只有完全收不到数据
+/// 30 秒才会判定失败，慢而不断的连接会被一直耐心等着，体感上就是"选了镜像还是很慢"。
+const SLOW_CHECK_INTERVAL: Duration = Duration::from_secs(5);
+const SLOW_MIN_BYTES_PER_SEC: f64 = 200.0 * 1024.0;
 
 #[derive(Clone, Debug)]
 pub struct DownloadItem {
@@ -147,9 +154,11 @@ async fn process_item(
     }
     let mut last_err = String::new();
     for attempt in 0..=opts.retries {
-        for url in &item.urls {
+        let last_idx = item.urls.len().saturating_sub(1);
+        for (idx, url) in item.urls.iter().enumerate() {
+            let has_fallback = idx < last_idx;
             let mut counted = 0u64;
-            match fetch_to_file(client, url, &item, task, &mut counted).await {
+            match fetch_to_file(client, url, &item, task, &mut counted, has_fallback).await {
                 Ok(()) => {
                     // 服务器未提供大小时，以实际下载量为准
                     if size > 0 && counted != size {
@@ -187,12 +196,13 @@ async fn fetch_to_file(
     item: &DownloadItem,
     task: &TaskHandle,
     counted: &mut u64,
+    has_fallback: bool,
 ) -> anyhow::Result<()> {
     if let Some(parent) = item.path.parent() {
         tokio::fs::create_dir_all(parent).await?;
     }
     let part = part_path(&item.path);
-    let result = stream_to_file(client, url, &part, task, counted).await;
+    let result = stream_to_file(client, url, &part, task, counted, has_fallback).await;
     let digest = match result {
         Ok(d) => d,
         Err(e) => {
@@ -227,11 +237,14 @@ async fn stream_to_file(
     part: &Path,
     task: &TaskHandle,
     counted: &mut u64,
+    has_fallback: bool,
 ) -> anyhow::Result<String> {
     let resp = client.get(url).send().await?.error_for_status()?;
     let mut file = tokio::fs::File::create(part).await?;
     let mut hasher = Sha1::new();
     let mut stream = resp.bytes_stream();
+    let mut last_check = Instant::now();
+    let mut last_bytes: u64 = 0;
     loop {
         let next = tokio::time::timeout(Duration::from_secs(30), stream.next())
             .await
@@ -247,6 +260,21 @@ async fn stream_to_file(
         file.write_all(&chunk).await?;
         *counted += chunk.len() as u64;
         task.add_bytes(chunk.len() as u64);
+        // 龟速切换：连接没断、只是慢得像蜗牛爬时，光靠上面的"完全收不到数据才超时"
+        // 检测不出来——每隔一段时间看一下这段时间内的实际速率，太低且还有别的地址可换
+        // 就提前放弃，不用傻等到彻底卡死
+        if has_fallback {
+            let elapsed = last_check.elapsed();
+            if elapsed >= SLOW_CHECK_INTERVAL {
+                let delta = counted.saturating_sub(last_bytes);
+                let rate = delta as f64 / elapsed.as_secs_f64();
+                if rate < SLOW_MIN_BYTES_PER_SEC {
+                    bail!("这个地址速度太低（约 {:.0} KB/s），换下一个地址试试", rate / 1024.0);
+                }
+                last_check = Instant::now();
+                last_bytes = *counted;
+            }
+        }
     }
     file.flush().await?;
     drop(file);

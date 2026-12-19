@@ -264,7 +264,9 @@ function openMinecraftMaps() {
       <GlassSelect v-if="hasLoaderFilter" v-model="loader" class="flt" :options="loaderOptions" size="sm" />
       <GlassSelect v-if="categories.length" v-model="category" class="flt" :options="categoryOptions" size="sm" :min-width="200" />
       <GlassSelect v-model="sort" class="flt" :options="SORT_OPTIONS" size="sm" />
-      <button v-if="targetInst" class="btn sm ghost" :title="`游戏版本 ${targetInst.mcVersion}`" @click="useInstance">
+      <!-- 整合包永远新建实例、用自己的版本与加载器，不会装进已有实例，所以不需要（也不该）
+           按某个已有实例的版本筛选结果 -->
+      <button v-if="targetInst && kind !== 'modpack'" class="btn sm ghost" :title="`游戏版本 ${targetInst.mcVersion}`" @click="useInstance">
         <Icon name="filter" :size="14" /> 适配 {{ targetInst.name }}
       </button>
       <span class="spacer" />
