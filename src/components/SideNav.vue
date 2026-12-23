@@ -48,7 +48,9 @@ function openPanel(e: MouseEvent) {
         <span class="ico">
           <Icon :name="item.icon" :size="22" />
           <span v-if="item.page === 'download' && runningTaskCount > 0" class="dot">{{ runningTaskCount }}</span>
-          <span v-if="item.page === 'more' && store.updateInfo?.hasUpdate" class="live ok" title="有新版本" />
+          <!-- 有新版本的提示卡片在"设置"页里，圆点要点在同一个图标上，之前错点在"更多"上，
+               点开"更多"什么都看不到，等于白提示 -->
+          <span v-if="item.page === 'settings' && store.updateInfo?.hasUpdate" class="live ok" title="有新版本" />
           <span
             v-if="item.page === 'multiplayer' && room"
             class="live"

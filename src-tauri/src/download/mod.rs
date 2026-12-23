@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use anyhow::{anyhow, bail, Context};
 use futures_util::StreamExt;
 use sha1::{Digest, Sha1};
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncSeekExt, AsyncWriteExt};
 
 use crate::tasks::TaskHandle;
 use crate::util::file_sha1;
@@ -21,6 +21,11 @@ use crate::util::file_sha1;
 /// 30 秒才会判定失败，慢而不断的连接会被一直耐心等着，体感上就是"选了镜像还是很慢"。
 const SLOW_CHECK_INTERVAL: Duration = Duration::from_secs(5);
 const SLOW_MIN_BYTES_PER_SEC: f64 = 200.0 * 1024.0;
+
+/// 分片并行下载的启用阈值：只有已知大小且超过这个值的文件才会尝试分片
+/// （整合包里的大文件、光影包、资源包之类），小文件直接走原来的单流下载，
+/// 没必要为了几百 KB、几 MB 的文件多开几条连接。
+const RANGE_SPLIT_MIN_SIZE: u64 = 16 * 1024 * 1024;
 
 #[derive(Clone, Debug)]
 pub struct DownloadItem {
@@ -202,7 +207,7 @@ async fn fetch_to_file(
         tokio::fs::create_dir_all(parent).await?;
     }
     let part = part_path(&item.path);
-    let result = stream_to_file(client, url, &part, task, counted, has_fallback).await;
+    let result = fetch_body_to_file(client, url, item, &part, task, counted, has_fallback).await;
     let digest = match result {
         Ok(d) => d,
         Err(e) => {
@@ -228,6 +233,178 @@ async fn fetch_to_file(
     tokio::fs::rename(&part, &item.path)
         .await
         .with_context(|| format!("无法写入 {}", item.path.display()))?;
+    Ok(())
+}
+
+/// 根据是否满足分片条件，决定走分片并行下载还是原来的单流下载。
+/// 只负责把数据下到 `.part` 文件并返回整个文件的 SHA-1，文件大小/哈希校验、
+/// 落盘改名等收尾逻辑仍然统一在 `fetch_to_file` 里做，不在这里重复。
+async fn fetch_body_to_file(
+    client: &reqwest::Client,
+    url: &str,
+    item: &DownloadItem,
+    part: &Path,
+    task: &TaskHandle,
+    counted: &mut u64,
+    has_fallback: bool,
+) -> anyhow::Result<String> {
+    if let Some(size) = item.size {
+        if size > 0 && size >= RANGE_SPLIT_MIN_SIZE {
+            if probe_range_supported(client, url).await {
+                // 探测已经确认这个地址支持 Range，分片下载本身若失败就不再退回
+                // 单流重试同一个地址——交给外层 process_item 的重试/换地址逻辑接管。
+                return download_ranged_to_file(client, url, part, size, task, counted).await;
+            }
+            // 探测请求失败，或服务器没有返回 206（忽略了 Range / 报错），
+            // 说明这个地址不支持分片，老老实实退回单流下载。
+        }
+    }
+    stream_to_file(client, url, part, task, counted, has_fallback).await
+}
+
+/// 探测服务器是否支持 HTTP Range：发一个只要 1 字节的 `bytes=0-0` 请求，
+/// 看返回状态码是不是 206 Partial Content。用 GET 而不是 HEAD，是因为部分
+/// 镜像/CDN 对 HEAD 支持不好，或者不会在 HEAD 响应里带 Accept-Ranges。
+/// 探测请求本身网络失败（超时、连接错误）也当作"不支持"处理，直接退回
+/// 单流下载，不把这种沉没成本当成致命错误往上抛。
+async fn probe_range_supported(client: &reqwest::Client, url: &str) -> bool {
+    let resp = client
+        .get(url)
+        .header(reqwest::header::RANGE, "bytes=0-0")
+        .timeout(Duration::from_secs(15))
+        .send()
+        .await;
+    match resp {
+        Ok(r) => r.status() == reqwest::StatusCode::PARTIAL_CONTENT,
+        Err(_) => false,
+    }
+}
+
+/// 分片数量：文件越大，分片数越多，但封顶 8 片——避免对单个镜像地址
+/// 一下子开太多并发连接，可能触发对方的限流。64MB 以下用 4 片就够，
+/// 再大的文件（光影包、整合包大资源）用 8 片榨一下并行带宽。
+fn pick_chunk_count(size: u64) -> usize {
+    const SIZE_64MB: u64 = 64 * 1024 * 1024;
+    if size < SIZE_64MB {
+        4
+    } else {
+        8
+    }
+}
+
+/// 把 `[0, size)` 切成 `n` 段左闭右闭区间 `(start, end)`，供 Range 请求使用。
+/// 最后一段吸收除不尽的余数。
+fn chunk_ranges(size: u64, n: usize) -> Vec<(u64, u64)> {
+    let n = (n.max(1)) as u64;
+    let base = size / n;
+    let mut ranges = Vec::new();
+    let mut start: u64 = 0;
+    for i in 0..n {
+        let end = if i == n - 1 { size - 1 } else { start + base - 1 };
+        ranges.push((start, end));
+        start = end + 1;
+    }
+    ranges
+}
+
+/// 分片并行下载：预分配 `.part` 文件大小，并发对同一个 url 发多个
+/// 带 Range 头的请求，各自写到文件里不重叠的区间，最后统一算一遍整个
+/// 文件的 SHA-1 返回（大小/SHA-1 具体校验仍由调用方 `fetch_to_file` 做）。
+/// 任意一个分片彻底失败就整体判定失败，不在这里做"单个分片慢就切换"
+/// 的精细逻辑——那是单流下载里"龟速切换"管的事。
+async fn download_ranged_to_file(
+    client: &reqwest::Client,
+    url: &str,
+    part: &Path,
+    size: u64,
+    task: &TaskHandle,
+    counted: &mut u64,
+) -> anyhow::Result<String> {
+    {
+        let file = tokio::fs::File::create(part)
+            .await
+            .context("创建分片临时文件失败")?;
+        file.set_len(size).await.context("预分配文件大小失败")?;
+    }
+
+    let chunk_count = pick_chunk_count(size);
+    let ranges = chunk_ranges(size, chunk_count);
+    let total_written = Arc::new(std::sync::atomic::AtomicU64::new(0));
+
+    let results: Vec<anyhow::Result<()>> = futures_util::stream::iter(ranges.into_iter())
+        .map(|(start, end)| {
+            let total_written = total_written.clone();
+            async move {
+                download_chunk(client, url, part, start, end, task, &total_written).await
+            }
+        })
+        .buffer_unordered(chunk_count.max(1))
+        .collect()
+        .await;
+
+    for r in results {
+        r?;
+    }
+
+    *counted = total_written.load(std::sync::atomic::Ordering::Relaxed);
+    file_sha1(part).await
+}
+
+/// 下载 `[start, end]`（闭区间）这一段分片，写入 `.part` 文件对应偏移处。
+/// 每个分片任务单独打开一个文件句柄分别 seek+write，彼此区间不重叠，
+/// 并发写是安全的。
+async fn download_chunk(
+    client: &reqwest::Client,
+    url: &str,
+    part: &Path,
+    start: u64,
+    end: u64,
+    task: &TaskHandle,
+    total_written: &Arc<std::sync::atomic::AtomicU64>,
+) -> anyhow::Result<()> {
+    let resp = client
+        .get(url)
+        .header(reqwest::header::RANGE, format!("bytes={start}-{end}"))
+        .send()
+        .await
+        .context("分片请求失败")?;
+    if resp.status() != reqwest::StatusCode::PARTIAL_CONTENT {
+        bail!("分片下载服务器未返回 206（实际 {}）", resp.status());
+    }
+
+    let mut file = tokio::fs::OpenOptions::new()
+        .write(true)
+        .open(part)
+        .await
+        .context("打开分片临时文件失败")?;
+    file.seek(std::io::SeekFrom::Start(start))
+        .await
+        .context("定位分片写入位置失败")?;
+
+    let expected = end - start + 1;
+    let mut written: u64 = 0;
+    let mut stream = resp.bytes_stream();
+    loop {
+        let next = tokio::time::timeout(Duration::from_secs(30), stream.next())
+            .await
+            .map_err(|_| anyhow!("分片读取超时"))?;
+        let chunk = match next {
+            Some(c) => c.context("分片读取失败")?,
+            None => break,
+        };
+        if task.is_cancelled() {
+            bail!("已取消");
+        }
+        file.write_all(&chunk).await.context("写入分片数据失败")?;
+        written += chunk.len() as u64;
+        total_written.fetch_add(chunk.len() as u64, std::sync::atomic::Ordering::Relaxed);
+        task.add_bytes(chunk.len() as u64);
+    }
+    file.flush().await.context("刷新分片文件失败")?;
+
+    if written != expected {
+        bail!("分片大小不符（期望 {expected}，实际 {written}）");
+    }
     Ok(())
 }
 

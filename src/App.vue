@@ -42,7 +42,7 @@ onMounted(init)
     <TitleBar />
     <div class="body">
       <SideNav />
-      <main class="sheet">
+      <main class="sheet glass">
         <!-- 自定义背景图：首页清晰全显，其它页面虚化淡出，让窗口的 Mica 透出来 -->
         <div v-if="store.backgroundUrl" class="backdrop" :style="{ backgroundImage: `url(${store.backgroundUrl})` }" />
         <!-- 内置背景：本身已经很柔和，其它页面只降低不透明度（不加模糊，避免对动画层做逐帧滤镜） -->
@@ -98,6 +98,8 @@ onMounted(init)
 .sheet {
   position: relative;
   flex: 1;
+  /* 叠加全局 .glass：背景色/描边阴影还是用自己这套（下面几条会覆盖掉 .glass 同名属性），
+     只借它的 backdrop-filter（模糊+饱和度）和边缘高光，让这块最大的面板也有液态玻璃的质感 */
   min-width: 0;
   margin: 0 12px 12px 0;
   border-radius: 24px;
